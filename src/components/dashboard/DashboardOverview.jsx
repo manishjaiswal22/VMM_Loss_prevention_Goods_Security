@@ -12,13 +12,14 @@ import {
   normalizeDashboardData,
   normalizeSingleIncident,
   broadcastDashboardSync,
+  getSavedStore,
 } from '../../utils/dashboardApi';
 
 const DashboardOverview = () => {
   const [loading, setLoading] = useState(false);
   const [streamStatus, setStreamStatus] = useState('connecting'); // 'connecting' | 'connected' | 'disconnected'
   const [lastSyncTime, setLastSyncTime] = useState(null);
-  const selectedStoreRef = useRef('');
+  const selectedStoreRef = useRef(getSavedStore() || null);
   const prevIncidentsRef = useRef([]);
   const [blinkingIncidentId, setBlinkingIncidentId] = useState(null);
   const blinkingTimerRef = useRef(null);
@@ -49,9 +50,21 @@ const DashboardOverview = () => {
   }, []);
 
   // Central data loader: loads snapshot from todayDashboard for selected store
-  const loadData = useCallback(async (storeId = selectedStoreRef.current, forceBlink = false) => {
+  const loadData = useCallback(async (storeParam = selectedStoreRef.current, forceBlink = false) => {
     try {
-      const payload = storeId ? { StoreId: storeId } : {};
+      let payload = {};
+      const store = storeParam || getSavedStore();
+      if (store && !store.noStore) {
+        if (typeof store === 'object') {
+          const sId = Number(store.storeId ?? store.id);
+          if (!isNaN(sId) && sId > 0) payload.StoreId = sId;
+          if (store.storeCode) payload.StoreCode = store.storeCode;
+        } else {
+          const sId = Number(store);
+          if (!isNaN(sId) && sId > 0) payload.StoreId = sId;
+          else payload.StoreCode = store;
+        }
+      }
       const data = await fetchDashboardRecord(payload);
       if (data) {
         let incidentList = Array.isArray(data.incidents) ? [...data.incidents] : [];
@@ -213,13 +226,27 @@ const DashboardOverview = () => {
     };
   }, [loadData, handleLiveStreamData]);
 
-  const handleStoreChange = (storeId) => {
-    selectedStoreRef.current = storeId || '';
+  // Synchronize with store selector changes across other views/popovers
+  useEffect(() => {
+    const handleGlobalStoreChange = (e) => {
+      const newStore = e.detail;
+      if (newStore) {
+        selectedStoreRef.current = newStore;
+        loadData(newStore);
+      }
+    };
+    window.addEventListener('vmm-store-changed', handleGlobalStoreChange);
+    return () => window.removeEventListener('vmm-store-changed', handleGlobalStoreChange);
+  }, [loadData]);
+
+  const handleStoreChange = (storeObj) => {
+    const store = typeof storeObj === 'object' ? storeObj : { storeId: storeObj, storeCode: storeObj };
+    selectedStoreRef.current = store;
     setLoading(true);
     setTimeout(() => {
       setLoading(false);
-      loadData(storeId);
-    }, 400);
+      loadData(store);
+    }, 150);
   };
 
   return (
@@ -270,7 +297,7 @@ const DashboardOverview = () => {
           </div>
         )}
 
-        <SelectedStore storeCode="HD44" storeName="UTTAM NAGAR" location="Delhi" />
+        <SelectedStore onStoreChange={handleStoreChange} />
         <CurrentDateOption date={metrics.date} />
       </PageHeader>
 

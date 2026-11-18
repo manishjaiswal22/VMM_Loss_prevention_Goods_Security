@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, CheckCircle2, AlertCircle } from 'lucide-react';
 import { loginUser } from '../../utils/authApi';
+import { clearSavedStore } from '../../utils/dashboardApi';
 
 const Login = ({ onLogin }) => {
     const [username, setUsername] = useState('');
@@ -39,12 +40,22 @@ const Login = ({ onLogin }) => {
             const data = await loginUser(username, password);
             showToast(data.message || `Welcome back! Successfully signed in as ${username}`, 'success');
 
+            // Reset previous user store session and cache completely
+            clearSavedStore(true);
+
             if (data.token) {
                 sessionStorage.setItem('auth_token', data.token);
             }
 
             if (onLogin) {
-                setTimeout(() => onLogin({ username: data.user?.username || username }), 500);
+                const userPayload = {
+                    username: data.user?.username || username,
+                    ...(data.user?.userType ? { userType: data.user.userType } : {}),
+                    ...(data.user?.['User Type'] ? { 'User Type': data.user['User Type'] } : {}),
+                    ...(data.user?.UserType ? { UserType: data.user.UserType } : {}),
+                    ...(data.user?.userId ? { userId: data.user.userId } : {}),
+                };
+                setTimeout(() => onLogin(userPayload), 500);
             }
         } catch (err) {
             showToast(err.message || 'Invalid username or password. Please try again.', 'error');
@@ -89,7 +100,7 @@ const Login = ({ onLogin }) => {
                         <img
                             src="/assets/vishal_mega_mart.png"
                             alt="Vishal Mega Mart"
-                            className="h-16 sm:h-20 md:h-[80px] w-auto object-contain transition-transform hover:scale-105 duration-200"
+                            className="h-16 sm:h-20 md:h-[60px] w-auto object-contain transition-transform hover:scale-105 duration-200"
                         />
                     </div>
 
@@ -201,7 +212,7 @@ const Login = ({ onLogin }) => {
                 <div className="w-full pt-5 pb-2 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-[11px] sm:text-xs text-slate-500">
                     {/* Left: Copyright & Version */}
                     <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-                        <span className="text-slate-600 font-medium">© {new Date().getFullYear()} Tecmi Vyapti. All rights reserved.</span>
+                        <span className="text-slate-600 font-medium">© {new Date().getFullYear()} Vishal Mega Mart. All rights reserved.</span>
                         <span className="font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-md shadow-2xs text-[10.5px]">v1.0.0</span>
                     </div>
 

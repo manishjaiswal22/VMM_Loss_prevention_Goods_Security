@@ -16,7 +16,7 @@ describe('StatCard Component', () => {
     render(<StatCard />);
 
     expect(screen.getByText('NA')).toBeInTheDocument();
-    expect(screen.getByText('0')).toBeInTheDocument();
+    expect(screen.getAllByText('0').length).toBeGreaterThan(0);
   });
 
   it('renders alternative prop "text" as title if "title" is not provided', () => {

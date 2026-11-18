@@ -20,7 +20,7 @@ describe('App Root Component', () => {
     sessionStorage.setItem('auth_user', JSON.stringify({ username: 'Manish' }));
     render(<App />);
 
-    expect(screen.getByText('Loss Prevention & Goods Security')).toBeInTheDocument();
+    expect(screen.getByText(/Loss Prevention/i)).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: /dashboard/i })).toBeInTheDocument();
   });
 

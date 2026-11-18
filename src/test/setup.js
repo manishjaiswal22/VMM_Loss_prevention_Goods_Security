@@ -50,15 +50,46 @@ if (typeof window !== 'undefined') {
   // Mock global fetch for relative /api/ endpoints in Node/jsdom
   const originalFetch = global.fetch;
   global.fetch = vi.fn(async (url, options) => {
-    if (typeof url === 'string' && url.startsWith('/api/')) {
+    if (typeof url === 'string' && url.includes('/api/stores')) {
       return {
         ok: true,
         status: 200,
         json: async () => ({
+          Code: 1,
+          Msg: 'Success',
+          Stores: [
+            { StoreId: 6, StoreCode: 'HD44', StoreName: 'HD44 - Uttam Nagar 2', DisplayText: 'HD44 - Uttam Nagar 2' },
+            { StoreId: 1, StoreCode: 'HD55', StoreName: 'HD55 - Dwarka', DisplayText: 'HD55 - Dwarka' },
+            { StoreId: 5, StoreCode: 'HH15', StoreName: 'HH15 - Dundahera', DisplayText: 'HH15 - Dundahera' },
+            { StoreId: 11, StoreCode: 'HH40', StoreName: 'HH40 - GURGAON SEC-89', DisplayText: 'HH40 - GURGAON SEC-89' },
+            { StoreId: 13, StoreCode: 'HH43', StoreName: 'HH43 - GURGAON SEC-102', DisplayText: 'HH43 - GURGAON SEC-102' },
+            { StoreId: 12, StoreCode: 'HH45', StoreName: 'HH45 - GURGAON SEC-92', DisplayText: 'HH45 - GURGAON SEC-92' },
+          ],
+        }),
+      };
+    }
+    if (typeof url === 'string' && (url.startsWith('/api/') || url.includes('/api/'))) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          Code: 1,
+          Msg: 'Success',
           TotalTags: 100,
           Checkout: 30,
+          Untagged: 30,
           Loss: 12,
+          TheftAlerts: 12,
           PotentialLoss: 4250,
+          Summary: {
+            TotalTags: 100,
+            Checkout: 30,
+            Untagged: 30,
+            Loss: 12,
+            TheftAlerts: 12,
+            PotentialLoss: 4250,
+          },
+          Incidents: [],
         }),
       };
     }

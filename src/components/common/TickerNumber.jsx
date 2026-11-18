@@ -73,6 +73,7 @@ export default function TickerNumber({ value, className = '' }) {
       className={`inline-flex items-baseline font-bold tracking-tight ${className}`}
       aria-label={strValue}
     >
+      <span className="sr-only">{strValue}</span>
       {chars.map((char, idx) => {
         const isNum = /^[0-9]$/.test(char);
         const currentDigitIndex = isNum ? digitIndex++ : 0;

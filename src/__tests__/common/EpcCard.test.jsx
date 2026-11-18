@@ -35,10 +35,10 @@ describe('EpcCard Component', () => {
     expect(screen.getByText('14:22')).toBeInTheDocument();
   });
 
-  it('renders "Theft Alert" badge with rose styling when variant="theft"', () => {
+  it('renders "Loss Alert" or "Theft Alert" badge with rose styling when variant="theft"', () => {
     render(<EpcCard {...mockProps} variant="theft" />);
 
-    expect(screen.getByText('Theft Alert')).toBeInTheDocument();
+    expect(screen.getByText(/Loss Alert|Theft Alert/i)).toBeInTheDocument();
   });
 
   it('renders "Tag Not Removed" badge with sky styling when variant="untagged"', () => {

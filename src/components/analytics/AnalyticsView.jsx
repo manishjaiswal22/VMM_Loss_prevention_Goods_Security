@@ -8,7 +8,7 @@ import TopStolenData from './TopStolenData';
 import TheftByTimeOfDay from './TheftByTimeOfDay';
 import TheftByDayOfWeek from './TheftByDayOfWeek';
 import { Tag, TagX, AlertTriangle, TrendingDown } from 'lucide-react';
-import { fetchAnalyticsDashboard } from '../../utils/dashboardApi';
+import { fetchAnalyticsDashboard, getSavedStore } from '../../utils/dashboardApi';
 
 const formatApiDate = (date) => {
   if (!date) return '';
@@ -29,7 +29,7 @@ const AnalyticsView = () => {
     FromDate: todayStr,
     ToDate: todayStr,
   });
-  const [currentStoreId, setCurrentStoreId] = useState(null);
+  const [currentStore, setCurrentStore] = useState(() => getSavedStore() || null);
   const [metrics, setMetrics] = useState({
     totalTags: '0',
     untagged: '0',
@@ -58,7 +58,14 @@ const AnalyticsView = () => {
     let ignore = false;
     (async () => {
       try {
-        const data = await fetchAnalyticsDashboard(datePayload);
+        const store = currentStore || getSavedStore();
+        const payload = { ...datePayload };
+        if (store && !store.noStore) {
+          const sId = Number(store.storeId ?? store.id);
+          if (!isNaN(sId) && sId > 0) payload.StoreId = sId;
+          if (store.storeCode) payload.StoreCode = store.storeCode;
+        }
+        const data = await fetchAnalyticsDashboard(payload);
         if (!ignore && data) {
           setMetrics(data);
         }
@@ -73,6 +80,26 @@ const AnalyticsView = () => {
       ignore = true;
     };
   }, []);
+
+  // Listen to store changes from top bar or other views
+  useEffect(() => {
+    const handleGlobalStoreChange = (e) => {
+      const newStore = e.detail;
+      if (newStore) {
+        setCurrentStore(newStore);
+        const payload = { ...datePayload };
+        if (!newStore.noStore) {
+          const sId = Number(newStore.storeId ?? newStore.id);
+          if (!isNaN(sId) && sId > 0) payload.StoreId = sId;
+          if (newStore.storeCode) payload.StoreCode = newStore.storeCode;
+        }
+        setDatePayload(payload);
+        loadMetrics(payload);
+      }
+    };
+    window.addEventListener('vmm-store-changed', handleGlobalStoreChange);
+    return () => window.removeEventListener('vmm-store-changed', handleGlobalStoreChange);
+  }, [datePayload, loadMetrics]);
 
   const handleDateChange = (label, rangeInfo) => {
     let start = '';
@@ -118,37 +145,39 @@ const AnalyticsView = () => {
       ToDate: end,
     };
 
-    if (currentStoreId) {
-      payload.StoreId = currentStoreId;
-      payload.StoreCode = currentStoreId;
+    const store = currentStore || getSavedStore();
+    if (store) {
+      const sId = Number(store.storeId ?? store.id);
+      if (!isNaN(sId) && sId > 0) payload.StoreId = sId;
+      if (store.storeCode) payload.StoreCode = store.storeCode;
     }
 
     setDatePayload(payload);
     loadMetrics(payload);
   };
 
-  const handleStoreChange = (storeId) => {
-    setCurrentStoreId(storeId || null);
+  const handleStoreChange = (storeObj) => {
+    const store = typeof storeObj === 'object' ? storeObj : { storeId: storeObj, storeCode: storeObj };
+    setCurrentStore(store);
     setLoading(true);
     setTimeout(async () => {
       const payload = { ...datePayload };
-      if (storeId) {
-        payload.StoreId = storeId;
-        payload.StoreCode = storeId;
-      } else {
-        delete payload.StoreId;
-        delete payload.StoreCode;
+      if (store) {
+        const sId = Number(store.storeId ?? store.id);
+        if (!isNaN(sId) && sId > 0) payload.StoreId = sId;
+        if (store.storeCode) payload.StoreCode = store.storeCode;
       }
+      setDatePayload(payload);
       await loadMetrics(payload);
       setLoading(false);
-    }, 600);
+    }, 150);
   };
 
   return (
     <div className="space-y-4 sm:space-y-5 xl:space-y-6">
       {/* 1. Header with Store & Date Range Filters */}
       <PageHeader title="Analytics">
-        <SelectedStore storeCode="HD44" storeName="UTTAM NAGAR" location="Delhi" />
+        <SelectedStore onStoreChange={handleStoreChange} />
         <DateFilter onDateChange={handleDateChange} />
       </PageHeader>
 

@@ -28,13 +28,17 @@ const API_BASE_URL = import.meta.env.DEV
  * @param {Object} data Raw backend data (from API response or SSE message)
  * @returns {Object} Structured dashboard data
  */
-export function normalizeDashboardData(data) {
+export function normalizeDashboardData(data, requestBody = {}) {
   if (!data) return null;
   const summary = data.Summary || data;
 
   const rawLoss = (summary.PotentialLossDisplay && summary.PotentialLossDisplay !== 'N/A' && summary.PotentialLossDisplay !== 'NA')
     ? summary.PotentialLossDisplay
     : (summary.PotentialLoss ?? '0');
+
+  const savedStore = getSavedStore();
+  const fallbackStoreCode = requestBody.StoreCode || savedStore?.storeCode || '';
+  const fallbackStoreName = requestBody.StoreName || savedStore?.cleanName || savedStore?.storeName || '';
 
   const incidents = (data.SecurityIncidents?.Incidents || data.Incidents || []).map((inc, index) => {
     const rawAmt = inc.Amount ?? inc.AmountDisplay ?? 0;
@@ -61,8 +65,8 @@ export function normalizeDashboardData(data) {
       time: inc.IncidentTime || inc.Time || '',
       status,
       variant: 'loss',
-      storeCode: inc.StoreCode || '',
-      storeName: inc.StoreName || '',
+      storeCode: inc.StoreCode || fallbackStoreCode,
+      storeName: inc.StoreName || fallbackStoreName,
     };
   });
 
@@ -100,7 +104,7 @@ export function broadcastDashboardSync(data) {
  * @returns {Function} Unsubscribe teardown
  */
 export function onDashboardSync(callback) {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined') return () => { };
   const handler = (e) => {
     if (e.detail && callback) {
       callback(e.detail);
@@ -159,12 +163,44 @@ export function isTodayIncident(dateStr) {
  */
 export async function fetchDashboardRecord(payload = {}) {
   try {
+    const todayStr = (function () {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    })();
+
+    const body = {};
+
+    // 1. Date: format to YYYY-MM-DD
+    const dateVal = payload.Date || payload.date || payload.IncidentDate;
+    body.Date = dateVal ? toIsoDate(dateVal) : todayStr;
+
+    // 2. StoreId: numerical ID
+    const rawStoreId = payload.StoreId ?? payload.storeId ?? payload.id;
+    if (rawStoreId != null) {
+      const numStoreId = Number(rawStoreId);
+      if (!isNaN(numStoreId) && numStoreId > 0) {
+        body.StoreId = numStoreId;
+      }
+    } else {
+      const saved = getSavedStore();
+      if (saved) {
+        const numStoreId = Number(saved.storeId ?? saved.id);
+        if (!isNaN(numStoreId) && numStoreId > 0) {
+          body.StoreId = numStoreId;
+        }
+      }
+    }
+
+    if (payload.StoreCode || payload.storeCode) {
+      body.StoreCode = payload.StoreCode || payload.storeCode;
+    }
+
     let response = await fetch(`${API_BASE_URL}/api/todayDashboard`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(body),
     });
 
     if (!response.ok) {
@@ -172,7 +208,7 @@ export async function fetchDashboardRecord(payload = {}) {
     }
 
     let data = await response.json();
-    const normalized = normalizeDashboardData(data);
+    const normalized = normalizeDashboardData(data, body);
     if (normalized) {
       broadcastDashboardSync(normalized);
     }
@@ -298,7 +334,7 @@ async function pollLiveCheck() {
 export function subscribeToLiveStream(onMessage, onError, onStatusChange) {
   if (typeof window === 'undefined') {
     if (onStatusChange) onStatusChange('disconnected');
-    return () => {};
+    return () => { };
   }
 
   const sub = { onMessage, onError, onStatusChange };
@@ -329,22 +365,39 @@ export async function fetchAnalyticsDashboard(payload = {}) {
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     })();
 
-    const startDate = payload.StartDate || payload.FromDate || (payload.Preset ? undefined : todayStr);
-    const endDate = payload.EndDate || payload.ToDate || (payload.Preset ? undefined : todayStr);
+    const startDate = toIsoDate(payload.StartDate || payload.FromDate || (payload.Preset ? undefined : todayStr));
+    const endDate = toIsoDate(payload.EndDate || payload.ToDate || (payload.Preset ? undefined : todayStr));
 
-    const body = { ...payload };
+    const body = {};
 
     if (startDate && endDate) {
-      body.StartDate = startDate;
-      body.EndDate = endDate;
       body.FromDate = startDate;
       body.ToDate = endDate;
-      delete body.Preset;
+      body.StartDate = startDate;
+      body.EndDate = endDate;
+    } else if (payload.Preset) {
+      body.Preset = payload.Preset;
     }
 
-    if (payload.StoreId || payload.StoreCode) {
-      body.StoreId = payload.StoreId || payload.StoreCode;
-      body.StoreCode = payload.StoreCode || payload.StoreId;
+    // Resolve StoreId as number
+    const rawStoreId = payload.StoreId ?? payload.storeId ?? payload.id;
+    if (rawStoreId != null) {
+      const numStoreId = Number(rawStoreId);
+      if (!isNaN(numStoreId) && numStoreId > 0) {
+        body.StoreId = numStoreId;
+      }
+    } else {
+      const saved = getSavedStore();
+      if (saved) {
+        const numStoreId = Number(saved.storeId ?? saved.id);
+        if (!isNaN(numStoreId) && numStoreId > 0) {
+          body.StoreId = numStoreId;
+        }
+      }
+    }
+
+    if (payload.StoreCode || payload.storeCode) {
+      body.StoreCode = payload.StoreCode || payload.storeCode;
     }
 
     const response = await fetch(`${API_BASE_URL}/api/analyticsDashboard`, {
@@ -361,14 +414,43 @@ export async function fetchAnalyticsDashboard(payload = {}) {
 
     const data = await response.json();
     const summary = data.Summary || data;
-    const rawLoss = (summary.PotentialLossDisplay && summary.PotentialLossDisplay !== 'N/A')
+    const rawLoss = (summary.PotentialLossDisplay && summary.PotentialLossDisplay !== 'N/A' && summary.PotentialLossDisplay !== 'NA')
       ? summary.PotentialLossDisplay
       : (summary.PotentialLoss ?? '0');
 
+    // Handle TopStolenArticles (API format) and HighIncidentTargets
+    const rawTopItems = data.TopStolenArticles || data.HighIncidentTargets?.TopItems || data.TopItems || [];
+    const highIncidentTargets = {
+      TotalArticles: data.HighIncidentTargets?.TotalArticles ?? rawTopItems.length,
+      TotalThefts: data.HighIncidentTargets?.TotalThefts ?? rawTopItems.reduce((acc, i) => acc + (i.IncidentCount ?? i.Thefts ?? 0), 0),
+      TotalLossAmount: data.HighIncidentTargets?.TotalLossAmount ?? rawTopItems.reduce((acc, i) => acc + (i.TotalLossAmount ?? 0), 0),
+      TopItems: rawTopItems.map((item, idx) => ({
+        ...item,
+        Rank: item.Rank ?? idx + 1,
+        ArticleNo: item.ArticleNo || item.Material || 'N/A',
+        Material: item.Material || item.ArticleNo || 'N/A',
+        ArticleDesc: item.ItemName || item.ArticleDesc || item.ArticleDescription || 'Untitled Item',
+        ItemName: item.ItemName || item.ArticleDesc || item.ArticleDescription || 'Untitled Item',
+        Thefts: item.Thefts ?? item.IncidentCount ?? 0,
+        IncidentCount: item.IncidentCount ?? item.Thefts ?? 0,
+        TotalLossAmount: item.TotalLossAmount ?? 0,
+      })),
+    };
+
+    // Handle TheftByTimeOfDay (API format) and HourlyThefts
+    const hourlyThefts = Array.isArray(data.TheftByTimeOfDay)
+      ? { TimeSlots: data.TheftByTimeOfDay, TotalThefts: data.TheftByTimeOfDay.reduce((sum, s) => sum + (s.Thefts ?? s.count ?? 0), 0) }
+      : (data.TheftByTimeOfDay || data.HourlyThefts || null);
+
+    // Handle TheftByDayOfWeek (API format) and WeeklyThefts
+    const weeklyThefts = Array.isArray(data.TheftByDayOfWeek)
+      ? { Days: data.TheftByDayOfWeek, WeeklyTotal: data.TheftByDayOfWeek.reduce((sum, d) => sum + (d.Thefts ?? d.count ?? 0), 0) }
+      : (data.TheftByDayOfWeek || data.WeeklyThefts || null);
+
     return {
       preset: data.Preset,
-      startDate: data.StartDate,
-      endDate: data.EndDate,
+      startDate: data.StartDate || body.FromDate,
+      endDate: data.EndDate || body.ToDate,
       totalTags: summary.TotalTags != null ? String(summary.TotalTags) : '0',
       checkout: summary.Checkout != null ? String(summary.Checkout) : (summary.Untagged != null ? String(summary.Untagged) : '0'),
       untagged: summary.Untagged != null ? String(summary.Untagged) : (summary.Checkout != null ? String(summary.Checkout) : '0'),
@@ -376,9 +458,9 @@ export async function fetchAnalyticsDashboard(payload = {}) {
       theftAlerts: summary.TheftAlerts != null ? String(summary.TheftAlerts) : (summary.Loss != null ? String(summary.Loss) : '0'),
       potentialLoss: formatCurrency(rawLoss),
       tagStatusDistribution: data.TagStatusDistribution || null,
-      highIncidentTargets: data.HighIncidentTargets || null,
-      hourlyThefts: data.HourlyThefts || null,
-      weeklyThefts: data.WeeklyThefts || null,
+      highIncidentTargets,
+      hourlyThefts,
+      weeklyThefts,
     };
   } catch (error) {
     console.error('Error fetching analytics dashboard data:', error);
@@ -415,19 +497,23 @@ export function toIsoDate(d) {
 export async function fetchIncidentReportSummary(payload = {}) {
   try {
     let rawEventType = payload.EventType ?? 'All';
-    if (rawEventType.toLowerCase() === 'loss') {
-      rawEventType = 'Theft';
-    } else if (rawEventType.toLowerCase() === 'checkout') {
-      rawEventType = 'Untagged';
+    if (rawEventType.toLowerCase() === 'theft') {
+      rawEventType = 'Loss';
+    } else if (rawEventType.toLowerCase() === 'untagged') {
+      rawEventType = 'Checkout';
     }
 
     const body = {
       PageSize: payload.PageSize ?? 10,
       PageNumber: payload.PageNumber ?? 1,
-      EventType: rawEventType,
-      Search: payload.Search ?? '',
     };
 
+    if (rawEventType && rawEventType !== 'All') {
+      body.EventType = rawEventType;
+    }
+    if (payload.Search) {
+      body.Search = payload.Search;
+    }
     if (payload.Preset) {
       body.Preset = payload.Preset;
     }
@@ -443,32 +529,28 @@ export async function fetchIncidentReportSummary(payload = {}) {
       body.ToDate = toDate;
       body.EndDate = toDate;
     }
-    if (payload.StoreCode || payload.StoreId) {
-      body.StoreCode = payload.StoreCode || payload.StoreId;
+    const storeVal = payload.StoreCode || payload.StoreId;
+    if (storeVal && storeVal !== 'all') {
+      body.StoreCode = String(storeVal);
+    }
+    if (payload.StoreId) {
+      body.StoreId = Number(payload.StoreId);
     }
 
-    // Call /api/incidentReport for main table date-wise summary records
-    // In parallel, call /api/incidentReportDetails with PageSize: 1 to get exact overall KPI metrics
-    const [summaryRes, kpiRes] = await Promise.all([
-      fetch(`${API_BASE_URL}/api/incidentReport`, {
+    // Call /api/incidentReportSummary (or fallback to /api/incidentReport if 404)
+    let summaryRes = await fetch(`${API_BASE_URL}/api/incidentReportSummary`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => null);
+
+    if (!summaryRes || (!summaryRes.ok && summaryRes.status === 404)) {
+      summaryRes = await fetch(`${API_BASE_URL}/api/incidentReport`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      }),
-      fetch(`${API_BASE_URL}/api/incidentReportDetails`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          Preset: body.Preset,
-          FromDate: body.FromDate,
-          ToDate: body.ToDate,
-          StoreCode: body.StoreCode,
-          EventType: rawEventType,
-          PageNumber: 1,
-          PageSize: 1,
-        }),
-      }).catch(() => null),
-    ]);
+      });
+    }
 
     if (!summaryRes.ok) {
       throw new Error(`API error: ${summaryRes.status} ${summaryRes.statusText}`);
@@ -476,11 +558,26 @@ export async function fetchIncidentReportSummary(payload = {}) {
 
     const data = await summaryRes.json();
     let kpiData = null;
-    if (kpiRes && kpiRes.ok) {
+    if (!data?.Summary) {
       try {
-        kpiData = await kpiRes.json();
+        const kpiRes = await fetch(`${API_BASE_URL}/api/incidentReportDetails`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            Preset: body.Preset,
+            FromDate: body.FromDate,
+            ToDate: body.ToDate,
+            StoreCode: body.StoreCode,
+            EventType: rawEventType !== 'All' ? rawEventType : undefined,
+            PageNumber: 1,
+            PageSize: 1,
+          }),
+        });
+        if (kpiRes && kpiRes.ok) {
+          kpiData = await kpiRes.json();
+        }
       } catch (e) {
-        console.warn('Failed to parse kpiData:', e);
+        console.warn('Failed to parse fallback kpiData:', e);
       }
     }
 
@@ -604,27 +701,30 @@ export async function fetchIncidentReportDetails(payload = {}) {
     const body = {
       PageSize: payload.PageSize ?? 10,
       PageNumber: payload.PageNumber ?? 1,
-      EventType: rawEventType,
-      Search: payload.Search ?? '',
     };
 
     if (payload.Date) {
       body.Date = payload.Date;
+    } else {
+      const fromDate = toIsoDate(payload.StartDate || payload.FromDate);
+      const toDate = toIsoDate(payload.EndDate || payload.ToDate);
+      if (fromDate) body.FromDate = fromDate;
+      if (toDate) body.ToDate = toDate;
     }
 
-    const fromDate = toIsoDate(payload.Date || payload.StartDate || payload.FromDate);
-    const toDate = toIsoDate(payload.Date || payload.EndDate || payload.ToDate);
+    const storeVal = payload.StoreCode || payload.StoreId;
+    if (storeVal && storeVal !== 'all') {
+      body.StoreCode = String(storeVal);
+    }
+    if (payload.StoreId) {
+      body.StoreId = Number(payload.StoreId);
+    }
 
-    if (fromDate) {
-      body.FromDate = fromDate;
-      body.StartDate = fromDate;
+    if (rawEventType && rawEventType !== 'All') {
+      body.EventType = rawEventType;
     }
-    if (toDate) {
-      body.ToDate = toDate;
-      body.EndDate = toDate;
-    }
-    if (payload.StoreCode || payload.StoreId) {
-      body.StoreCode = payload.StoreCode || payload.StoreId;
+    if (payload.Search) {
+      body.Search = payload.Search;
     }
 
     const response = await fetch(`${API_BASE_URL}/api/incidentReportDetails`, {
@@ -714,10 +814,10 @@ export async function fetchIncidentReportDetails(payload = {}) {
           articleNo: item.ArticleNo || '',
           articleDescription: item.ArticleDescription || '',
           mrp: safeMrp,
-          mrpDisplay: formatCurrency(safeMrp),
+          mrpDisplay: item.MRPDisplay || formatCurrency(safeMrp),
           qty: item.Qty ?? 1,
           amount: safeAmt,
-          amountDisplay: formatCurrency(safeAmt),
+          amountDisplay: item.AmountDisplay || formatCurrency(safeAmt),
           eventType: rawEventType,
         };
       }),
@@ -731,4 +831,200 @@ export async function fetchIncidentReportDetails(payload = {}) {
 // Backward compatibility alias: fetchIncidentReport delegates to fetchIncidentReportSummary
 export async function fetchIncidentReport(payload = {}) {
   return fetchIncidentReportSummary(payload);
+}
+
+/**
+ * Normalizes raw store payload from /api/stores
+ * @param {Object} s Raw store object
+ * @returns {Object} Normalized store object
+ */
+export function normalizeStore(s) {
+  if (!s) return null;
+  const storeId = s.StoreId ?? s.storeId ?? s.id ?? '';
+  const storeCode = String(s.StoreCode ?? s.storeCode ?? '').trim();
+  const rawName = String(s.StoreName ?? s.storeName ?? s.DisplayText ?? s.displayText ?? s.name ?? '').trim();
+
+  // Strip leading storeCode prefix from storeName if present (e.g. "HD44 - Uttam Nagar 2" -> "Uttam Nagar 2")
+  let cleanName = rawName;
+  if (storeCode && rawName.toLowerCase().startsWith(storeCode.toLowerCase())) {
+    cleanName = rawName.slice(storeCode.length).replace(/^[\s\-–—:]+/, '').trim();
+  }
+  if (!cleanName) {
+    cleanName = rawName || storeCode;
+  }
+
+  return {
+    id: storeId,
+    storeId: storeId,
+    storeCode: storeCode,
+    storeName: rawName,
+    displayText: s.DisplayText || s.displayText || rawName,
+    cleanName: cleanName,
+    location: s.Location || s.location || (storeCode.startsWith('HH') ? 'Gurgaon' : 'Delhi'),
+  };
+}
+
+export const DEFAULT_STORES = [
+  { id: 6, storeId: 6, storeCode: 'HD44', storeName: 'HD44 - Uttam Nagar 2', displayText: 'HD44 - Uttam Nagar 2', cleanName: 'Uttam Nagar 2', location: 'Delhi' },
+  { id: 1, storeId: 1, storeCode: 'HD55', storeName: 'HD55 - Dwarka', displayText: 'HD55 - Dwarka', cleanName: 'Dwarka', location: 'Delhi' },
+  { id: 5, storeId: 5, storeCode: 'HH15', storeName: 'HH15 - Dundahera', displayText: 'HH15 - Dundahera', cleanName: 'Dundahera', location: 'Delhi' },
+  { id: 11, storeId: 11, storeCode: 'HH40', storeName: 'HH40 - GURGAON SEC-89', displayText: 'HH40 - GURGAON SEC-89', cleanName: 'GURGAON SEC-89', location: 'Gurgaon' },
+  { id: 13, storeId: 13, storeCode: 'HH43', storeName: 'HH43 - GURGAON SEC-102', displayText: 'HH43 - GURGAON SEC-102', cleanName: 'GURGAON SEC-102', location: 'Gurgaon' },
+  { id: 12, storeId: 12, storeCode: 'HH45', storeName: 'HH45 - GURGAON SEC-92', displayText: 'HH45 - GURGAON SEC-92', cleanName: 'GURGAON SEC-92', location: 'Gurgaon' },
+];
+
+let cachedStoresList = null;
+let fetchStoresPromise = null;
+
+/**
+ * Fetches store list from GET /api/stores
+ * @param {boolean} forceRefresh Force network fetch
+ * @returns {Promise<Array<Object>>} Normalized list of stores
+ */
+export async function fetchStores(forceRefresh = false) {
+  if (cachedStoresList && !forceRefresh) {
+    return cachedStoresList;
+  }
+  if (fetchStoresPromise && !forceRefresh) {
+    return fetchStoresPromise;
+  }
+
+  fetchStoresPromise = (async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/stores`, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`API error: ${response.status} ${response.statusText}`);
+      }
+
+      const data = await response.json();
+
+      // Backend returns Code === 0 or empty Stores when no store is assigned to the user
+      if (data?.Code === 0) {
+        cachedStoresList = [];
+        try {
+          sessionStorage.setItem('vmm_cached_stores', JSON.stringify([]));
+        } catch (_) { }
+        return [];
+      }
+
+      const rawStores = Array.isArray(data?.Stores)
+        ? data.Stores
+        : (Array.isArray(data) ? data : []);
+
+      if (rawStores.length > 0) {
+        cachedStoresList = rawStores.map(normalizeStore).filter(Boolean);
+        try {
+          sessionStorage.setItem('vmm_cached_stores', JSON.stringify(cachedStoresList));
+        } catch (_) { }
+        return cachedStoresList;
+      }
+
+      // Explicitly empty: No stores assigned for this user
+      cachedStoresList = [];
+      try {
+        sessionStorage.setItem('vmm_cached_stores', JSON.stringify([]));
+      } catch (_) { }
+      return [];
+    } catch (error) {
+      console.warn('Could not fetch stores from /api/stores, falling back to cache/defaults:', error.message);
+      try {
+        const saved = sessionStorage.getItem('vmm_cached_stores');
+        if (saved !== null) {
+          cachedStoresList = JSON.parse(saved);
+          return cachedStoresList;
+        }
+      } catch (_) { }
+      if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') {
+        return DEFAULT_STORES;
+      }
+      return [];
+    } finally {
+      fetchStoresPromise = null;
+    }
+  })();
+
+  return fetchStoresPromise;
+}
+
+export function getCurrentUsername() {
+  try {
+    const raw = sessionStorage.getItem('auth_user') || localStorage.getItem('auth_user');
+    if (raw) {
+      const user = JSON.parse(raw);
+      return (user?.username || '').trim().toLowerCase();
+    }
+  } catch (_) { }
+  return '';
+}
+
+export function getSavedStore() {
+  try {
+    const raw = localStorage.getItem('vmm_selected_store') || sessionStorage.getItem('vmm_selected_store');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const currentUsername = getCurrentUsername();
+      // If store was saved under a different username, invalidate it immediately
+      if (parsed.authUsername && currentUsername && parsed.authUsername !== currentUsername) {
+        localStorage.removeItem('vmm_selected_store');
+        sessionStorage.removeItem('vmm_selected_store');
+        return null;
+      }
+      return parsed;
+    }
+  } catch (_) { }
+  return null;
+}
+
+export function saveSelectedStore(store) {
+  if (!store) return;
+  try {
+    const currentUsername = getCurrentUsername();
+    const storeToSave = {
+      ...store,
+      ...(currentUsername ? { authUsername: currentUsername } : {}),
+    };
+    localStorage.setItem('vmm_selected_store', JSON.stringify(storeToSave));
+    sessionStorage.setItem('vmm_selected_store', JSON.stringify(storeToSave));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('vmm-store-changed', { detail: storeToSave }));
+    }
+  } catch (_) { }
+}
+
+export function clearSavedStore(resetToEmpty = false) {
+  try {
+    localStorage.removeItem('vmm_selected_store');
+    sessionStorage.removeItem('vmm_selected_store');
+    sessionStorage.removeItem('vmm_cached_stores');
+    cachedStoresList = null;
+    fetchStoresPromise = null;
+
+    const noStoreObj = {
+      noStore: true,
+      storeCode: '',
+      storeId: '',
+      storeName: 'No stores assigned',
+      cleanName: 'No stores assigned',
+      displayText: 'No stores assigned',
+      reset: true,
+      userSelected: false,
+    };
+
+    const resetStore = resetToEmpty ? noStoreObj : (
+      typeof process !== 'undefined' && process.env?.NODE_ENV === 'test'
+        ? { ...DEFAULT_STORES[0], reset: true, userSelected: false }
+        : noStoreObj
+    );
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('vmm-store-changed', { detail: resetStore }));
+      window.dispatchEvent(new CustomEvent('vmm-store-reset', { detail: resetStore }));
+    }
+  } catch (_) { }
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Menu,
   Bell,
@@ -9,6 +9,8 @@ import {
   Store,
   TagX,
   AlertTriangle,
+  User,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   fetchDashboardRecord,
@@ -16,6 +18,8 @@ import {
   normalizeSingleIncident,
   onDashboardSync,
   isTodayIncident,
+  getSavedStore,
+  clearSavedStore,
 } from '../../utils/dashboardApi';
 
 export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
@@ -52,8 +56,21 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
     }, 10000);
   }, []);
 
-  const loadLossAlerts = useCallback((forceBlink = false) => {
-    fetchDashboardRecord()
+  const selectedStoreRef = useRef(getSavedStore() || null);
+
+  const loadLossAlerts = useCallback((storeParam = selectedStoreRef.current, forceBlink = false) => {
+    const store = storeParam || getSavedStore();
+    const payload = {};
+    if (store && !store.noStore) {
+      const sId = Number(store.storeId ?? store.id);
+      if (!isNaN(sId) && sId > 0) {
+        payload.StoreId = sId;
+      }
+      if (store.storeCode) {
+        payload.StoreCode = store.storeCode;
+      }
+    }
+    fetchDashboardRecord(payload)
       .then((data) => {
         if (data) {
           handleIncomingDashboardData(data, forceBlink);
@@ -69,13 +86,20 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
 
     // Handle new_record event from liveCheck
     if (data.event === 'new_record' || data.hasNew) {
-      loadLossAlerts(true);
+      loadLossAlerts(selectedStoreRef.current, true);
       return;
     }
 
     // Case 1: Full dashboard update (has Summary, totalTags, theftAlerts, or incidents)
     if (data.Summary || data.totalTags != null || data.theftAlerts != null || Array.isArray(data.incidents)) {
-      const incidentList = Array.isArray(data.incidents) ? [...data.incidents] : [];
+      const storeCodeFallback = selectedStoreRef.current?.storeCode || '';
+      const storeNameFallback = selectedStoreRef.current?.cleanName || selectedStoreRef.current?.storeName || '';
+      const rawList = Array.isArray(data.incidents) ? data.incidents : [];
+      const incidentList = rawList.map((inc) => ({
+        ...inc,
+        storeCode: inc.storeCode || storeCodeFallback,
+        storeName: inc.storeName || storeNameFallback,
+      }));
       const currentDayAlerts = incidentList.filter((item) => isTodayIncident(item.date));
       let finalAlerts = currentDayAlerts.length > 0 ? currentDayAlerts : incidentList;
 
@@ -155,12 +179,22 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
     // 1. Initial snapshot fetch
     loadLossAlerts();
 
-    // 2. Sync with any dashboard data fetched across the application
+    // 2. Listen to global store changes from SelectedStore
+    const handleStoreChange = (e) => {
+      const newStore = e.detail;
+      if (newStore) {
+        selectedStoreRef.current = newStore;
+        loadLossAlerts(newStore, false);
+      }
+    };
+    window.addEventListener('vmm-store-changed', handleStoreChange);
+
+    // 3. Sync with any dashboard data fetched across the application
     const unsubscribeSync = onDashboardSync((syncedData) => {
       handleIncomingDashboardData(syncedData);
     });
 
-    // 3. Direct SSE / live check subscription
+    // 4. Direct SSE / live check subscription
     const unsubscribeStream = subscribeToLiveStream(
       (liveData) => {
         handleIncomingDashboardData(liveData);
@@ -174,6 +208,7 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
     );
 
     return () => {
+      window.removeEventListener('vmm-store-changed', handleStoreChange);
       unsubscribeSync();
       unsubscribeStream();
     };
@@ -194,8 +229,33 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const username = user?.username || 'Manish';
+  const storedUser = useMemo(() => {
+    if (user && Object.keys(user).length > 0) return user;
+    try {
+      const saved = sessionStorage.getItem('auth_user') || localStorage.getItem('auth_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  }, [user]);
+
+  const username = storedUser?.username || user?.username || 'Manish';
   const userInitials = username.slice(0, 2).toUpperCase();
+
+  const userType =
+    user?.userType ||
+    user?.['User Type'] ||
+    user?.UserType ||
+    user?.User_Type ||
+    user?.role ||
+    user?.Role ||
+    storedUser?.userType ||
+    storedUser?.['User Type'] ||
+    storedUser?.UserType ||
+    storedUser?.User_Type ||
+    storedUser?.role ||
+    storedUser?.Role ||
+    'Store Manager';
 
   return (
     <header className="h-20 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs">
@@ -233,7 +293,7 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
               const nextState = !notificationsOpen;
               setNotificationsOpen(nextState);
               if (nextState) {
-                loadLossAlerts();
+                loadLossAlerts(selectedStoreRef.current);
               }
             }}
             className={`w-10 h-10 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 flex items-center justify-center text-slate-700 hover:text-slate-900 transition-all relative cursor-pointer shadow-2xs outline-none focus:outline-none focus:ring-0 focus-visible:outline-none ${isBlinkingBadge ? 'border-rose-300 bg-rose-50/40' : ''
@@ -402,22 +462,54 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
 
           {/* Profile Dropdown Menu */}
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-52 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-              <div className="px-3 py-2 border-b border-slate-100 mb-1">
-                <p className="font-bold text-xs text-slate-900">{username}</p>
-                <p className="text-[11.5px] text-slate-600 font-medium">Store Manager</p>
+            <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl border border-slate-200 z-50 animate-in fade-in slide-in-from-top-2 duration-150 overflow-hidden text-left">
+              {/* Identity Header */}
+              <div className="p-3.5 bg-gradient-to-b from-slate-50 to-white border-b border-slate-100">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#5236df] to-[#7c3aed] text-white flex items-center justify-center font-bold text-sm shadow-xs shrink-0">
+                    {userInitials}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <p className="font-extrabold text-sm text-slate-900 truncate tracking-tight" title={username}>
+                        {username}
+                      </p>
+                    </div>
+                    <p className="text-[11px] font-medium text-slate-400 truncate mt-0.5">
+                      Active User Session
+                    </p>
+                  </div>
+                </div>
+
+                {/* Role Row: Icon + "Role" on left, User Type on right */}
+                <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-1.5 text-slate-600 font-semibold">
+                    <ShieldCheck className="w-4 h-4 text-[#00a8e7] shrink-0" />
+                    <span>Role</span>
+                  </div>
+                  <span className="inline-flex items-center text-[11px] font-bold text-[#007ba8] bg-sky-50 border border-sky-200/90 px-2 py-0.5 rounded-md tracking-wide">
+                    {userType}
+                  </span>
+                </div>
               </div>
-              {onLogout && (
-                <button
-                  onClick={() => {
-                    onLogout();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>Sign Out</span>
-                </button>
-              )}
+
+              {/* Action Menu */}
+              <div className="p-1.5">
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearSavedStore();
+                      onLogout();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-xl transition-all cursor-pointer group"
+                  >
+                    <LogOut className="w-4 h-4 text-rose-500 group-hover:scale-110 transition-transform shrink-0" />
+                    <span>Sign Out</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

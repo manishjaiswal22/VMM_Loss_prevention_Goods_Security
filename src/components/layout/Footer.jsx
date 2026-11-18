@@ -8,7 +8,7 @@ const Footer = () => {
       {/* Left: Copyright & Version */}
       <div className="flex items-center gap-2.5 flex-wrap">
         <span className="text-slate-600 font-medium">
-          © {currentYear} Tecmi Vyapti. All rights reserved.
+          © {currentYear} Vishal Mega Mart. All rights reserved.
         </span>
         <span className="font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-md shadow-2xs text-[10.5px]">
           v1.0.0

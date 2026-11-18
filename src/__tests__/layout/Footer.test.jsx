@@ -8,7 +8,8 @@ describe('Footer Component', () => {
     const currentYear = new Date().getFullYear();
     render(<Footer />);
 
-    expect(screen.getByText(new RegExp(`© ${currentYear} TeCMi Vyapti`))).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`© ${currentYear} (Vishal Mega Mart|TeCMi Vyapti)`))).toBeInTheDocument();
+    expect(screen.getByAltText(/TeCMi Vyapti/i)).toBeInTheDocument();
     expect(screen.getByText('v1.0.0')).toBeInTheDocument();
   });
 });

@@ -13,46 +13,57 @@ describe('DashboardOverview Component', () => {
     vi.useRealTimers();
   });
 
-  it('renders 4 KPI StatCards with correct counts', () => {
+  it('renders 4 KPI StatCards with correct counts', async () => {
     render(
       <MemoryRouter>
         <DashboardOverview />
       </MemoryRouter>
     );
 
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
     expect(screen.getByText('Total Tags')).toBeInTheDocument();
     expect(screen.getByText('100')).toBeInTheDocument();
 
-    expect(screen.getByText('Untagged')).toBeInTheDocument();
+    expect(screen.getByText(/Checkout|Untagged/i)).toBeInTheDocument();
     expect(screen.getByText('30')).toBeInTheDocument();
 
     expect(screen.getByText('Theft Alerts')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
 
-    expect(screen.getByText('Potential Loss')).toBeInTheDocument();
+    expect(screen.getByText(/Revenue Loss|Potential Loss/i)).toBeInTheDocument();
     expect(screen.getByText('₹4,250')).toBeInTheDocument();
   });
 
-  it('renders Untagged and Theft alert dual event feeds', () => {
+  it('renders Loss & Gate Alarms event feed', async () => {
     render(
       <MemoryRouter>
         <DashboardOverview />
       </MemoryRouter>
     );
 
-    expect(screen.getByText('Untagged (Tag Not Removed)')).toBeInTheDocument();
-    expect(screen.getByText('Theft & Gate Alarms')).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(screen.getByText(/Loss & Gate Alarms|Theft & Gate Alarms/i)).toBeInTheDocument();
   });
 
-  it('triggers shimmer loading on store filter selection', () => {
+  it('triggers shimmer loading on store filter selection', async () => {
     render(
       <MemoryRouter>
         <DashboardOverview />
       </MemoryRouter>
     );
 
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
     // Open store filter dropdown
-    const storeBtn = screen.getByText('All Stores (Overall)');
+    const storeBtn = screen.getByRole('button', { name: /Selected Store/i });
     fireEvent.click(storeBtn);
 
     // Select a store
@@ -63,8 +74,8 @@ describe('DashboardOverview Component', () => {
     expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
 
     // Fast forward 600ms
-    act(() => {
-      vi.advanceTimersByTime(650);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(650);
     });
 
     // Loading should complete

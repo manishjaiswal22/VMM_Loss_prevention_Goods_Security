@@ -14,8 +14,8 @@ describe('DashboardLayout Component', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText('Loss Prevention & Goods Security')).toBeInTheDocument();
+    expect(screen.getByText(/Loss Prevention/i)).toBeInTheDocument();
     expect(screen.getByTestId('dashboard-content')).toBeInTheDocument();
-    expect(screen.getByText(/TeCMi Vyapti/i)).toBeInTheDocument();
+    expect(screen.getByAltText(/TeCMi Vyapti/i)).toBeInTheDocument();
   });
 });

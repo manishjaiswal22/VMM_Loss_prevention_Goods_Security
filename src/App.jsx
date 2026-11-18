@@ -6,6 +6,7 @@ import DashboardOverview from './components/dashboard/DashboardOverview';
 import AnalyticsView from './components/analytics/AnalyticsView';
 import ReportsView from './components/reports/ReportsView';
 import NotFound from './components/common/NotFound';
+import { clearSavedStore } from './utils/dashboardApi';
 
 const App = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
@@ -26,6 +27,7 @@ const App = () => {
   });
 
   const handleLogin = (userData) => {
+    clearSavedStore(true);
     setUser(userData);
     setIsAuthenticated(true);
     try {
@@ -41,6 +43,7 @@ const App = () => {
       sessionStorage.removeItem('auth_token');
       localStorage.removeItem('auth_user');
       localStorage.removeItem('auth_token');
+      clearSavedStore(true);
     } catch (e) {
       console.error('Failed to clear session storage', e);
     }

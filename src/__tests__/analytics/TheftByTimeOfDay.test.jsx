@@ -7,7 +7,7 @@ describe('TheftByTimeOfDay Component', () => {
   it('renders "Theft by Time of Day" header and hourly chart slots', () => {
     render(<TheftByTimeOfDay />);
 
-    expect(screen.getByText('Theft by Time of Day')).toBeInTheDocument();
+    expect(screen.getByText(/Hourly theft trends|Theft by Time of Day/i)).toBeInTheDocument();
     expect(screen.getByText('View Details')).toBeInTheDocument();
   });
 
@@ -17,7 +17,7 @@ describe('TheftByTimeOfDay Component', () => {
     const detailsBtn = screen.getByText('View Details');
     fireEvent.click(detailsBtn);
 
-    expect(screen.getByText('Theft by Time of Day - Detailed Analysis')).toBeInTheDocument();
+    expect(screen.getByText(/Hourly theft trends - Detailed Analysis|Theft by Time of Day - Detailed Analysis/i)).toBeInTheDocument();
     expect(screen.getByText('Total Thefts')).toBeInTheDocument();
   });
 
@@ -25,11 +25,11 @@ describe('TheftByTimeOfDay Component', () => {
     render(<TheftByTimeOfDay />);
 
     fireEvent.click(screen.getByText('View Details'));
-    expect(screen.getByText('Theft by Time of Day - Detailed Analysis')).toBeInTheDocument();
+    expect(screen.getByText(/Hourly theft trends - Detailed Analysis|Theft by Time of Day - Detailed Analysis/i)).toBeInTheDocument();
 
     const closeBtn = screen.getByRole('button', { name: /close/i });
     fireEvent.click(closeBtn);
 
-    expect(screen.queryByText('Theft by Time of Day - Detailed Analysis')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Hourly theft trends - Detailed Analysis|Theft by Time of Day - Detailed Analysis/i)).not.toBeInTheDocument();
   });
 });

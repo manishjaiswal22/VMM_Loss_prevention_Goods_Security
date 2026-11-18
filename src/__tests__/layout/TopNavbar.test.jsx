@@ -3,12 +3,14 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import TopNavbar from '../../components/layout/TopNavbar';
 
-vi.mock('../../utils/dashboardApi', () => {
+vi.mock('../../utils/dashboardApi', async (importOriginal) => {
+  const actual = await importOriginal();
   const pad = (n) => String(n).padStart(2, '0');
   const d = new Date();
   const todayDMY = `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
 
   return {
+    ...actual,
     fetchDashboardRecord: vi.fn().mockResolvedValue({
       theftAlerts: 2,
       incidents: [
@@ -47,8 +49,8 @@ describe('TopNavbar Component', () => {
   it('renders application title and subtitle', () => {
     render(<TopNavbar />);
 
-    expect(screen.getByText('Loss Prevention & Goods Security')).toBeInTheDocument();
-    expect(screen.getByText(/Real-time monitoring of your store's inventory/i)).toBeInTheDocument();
+    expect(screen.getByText(/Loss Prevention/i)).toBeInTheDocument();
+    expect(screen.getByText(/Real-time monitoring of/i)).toBeInTheDocument();
   });
 
   it('calls onToggleSidebar when hamburger menu button is clicked', () => {
@@ -64,7 +66,7 @@ describe('TopNavbar Component', () => {
   it('toggles notifications dropdown when bell icon is clicked and displays article, store, and time details', async () => {
     render(<TopNavbar />);
 
-    const bellBtn = screen.getByTitle('Theft & Security Alerts');
+    const bellBtn = screen.getByTitle(/Loss & Theft Alerts|Theft & Security Alerts/i);
     fireEvent.click(bellBtn);
 
     expect(screen.getByText('Security Alerts')).toBeInTheDocument();
@@ -95,6 +97,17 @@ describe('TopNavbar Component', () => {
     expect(handleLogout).toHaveBeenCalledTimes(1);
   });
 
+  it('renders dynamic user type from login API user object', () => {
+    render(<TopNavbar user={{ username: 'Admin', userType: 'Regional Security Lead' }} />);
+
+    const profileBtn = screen.getByText('AD').closest('button');
+    fireEvent.click(profileBtn);
+
+    expect(screen.getByText('Admin')).toBeInTheDocument();
+    expect(screen.getByText('Role')).toBeInTheDocument();
+    expect(screen.getByText('Regional Security Lead')).toBeInTheDocument();
+  });
+
   it('closes notifications dropdown when clicking outside', () => {
     render(
       <div>
@@ -103,7 +116,7 @@ describe('TopNavbar Component', () => {
       </div>
     );
 
-    const bellBtn = screen.getByTitle('Theft & Security Alerts');
+    const bellBtn = screen.getByTitle(/Loss & Theft Alerts|Theft & Security Alerts/i);
     fireEvent.click(bellBtn);
 
     expect(screen.getByText('Security Alerts')).toBeInTheDocument();

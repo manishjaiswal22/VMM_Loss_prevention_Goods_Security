@@ -36,6 +36,21 @@ export async function loginUser(username, password) {
     }
 
     const userObj = data?.User || data?.user || {};
+    const rawUserType =
+      userObj['User Type'] ??
+      userObj.UserType ??
+      userObj.userType ??
+      userObj.User_Type ??
+      userObj.user_type ??
+      userObj.Role ??
+      userObj.role ??
+      data?.['User Type'] ??
+      data?.UserType ??
+      data?.userType ??
+      data?.User_Type ??
+      data?.user_type ??
+      data?.Role ??
+      data?.role;
 
     return {
       success: true,
@@ -44,6 +59,11 @@ export async function loginUser(username, password) {
       user: {
         userId: userObj.UserId ?? userObj.userId,
         username: userObj.Username ?? userObj.username ?? username,
+        ...(rawUserType ? {
+          userType: rawUserType,
+          'User Type': rawUserType,
+          UserType: rawUserType,
+        } : {}),
         isStatus: userObj.IsStatus ?? userObj.isStatus ?? 1,
         creationDateTime: userObj.CreationDateTime ?? userObj.creationDateTime,
       },

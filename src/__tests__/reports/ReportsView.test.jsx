@@ -4,14 +4,29 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi } from 'vitest';
 import ReportsView from '../../components/reports/ReportsView';
 
-vi.mock('../../utils/dashboardApi', () => ({
-  formatCurrency: (val) => {
-    if (val == null || val === '') return '₹0';
-    const num = Number(String(val).replace(/[₹,\s]/g, ''));
-    return isNaN(num) ? '₹0' : `₹${num.toLocaleString('en-IN')}`;
-  },
-  toIsoDate: (d) => d,
-  fetchIncidentReportSummary: vi.fn().mockResolvedValue({
+vi.mock('../../utils/dashboardApi', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    formatCurrency: (val) => {
+      if (val == null || val === '') return '₹0';
+      const num = Number(String(val).replace(/[₹,\s]/g, ''));
+      return isNaN(num) ? '₹0' : `₹${num.toLocaleString('en-IN')}`;
+    },
+    toIsoDate: (d) => d,
+    fetchStores: vi.fn().mockResolvedValue([
+      { storeId: 6, storeCode: 'HD44', storeName: 'HD44 - Uttam Nagar 2', cleanName: 'UTTAM NAGAR 2', displayText: 'HD44 - Uttam Nagar 2' },
+      { storeId: 1, storeCode: 'HD55', storeName: 'HD55 - Dwarka', cleanName: 'DWARKA', displayText: 'HD55 - Dwarka' },
+    ]),
+    getSavedStore: vi.fn().mockReturnValue({
+      storeId: 6,
+      storeCode: 'HD44',
+      storeName: 'HD44 - Uttam Nagar 2',
+      cleanName: 'UTTAM NAGAR',
+      displayText: 'HD44 - Uttam Nagar 2',
+    }),
+    saveSelectedStore: vi.fn(),
+    fetchIncidentReportSummary: vi.fn().mockResolvedValue({
     code: 1,
     msg: 'Success',
     totalAll: 45,
@@ -94,7 +109,8 @@ vi.mock('../../utils/dashboardApi', () => ({
     ],
   }),
   fetchIncidentReport: vi.fn(),
-}));
+  };
+});
 
 describe('ReportsView Component', () => {
   it('renders header, KPI cards, and Main Summary Table with required columns', async () => {

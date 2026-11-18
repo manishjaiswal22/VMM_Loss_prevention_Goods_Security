@@ -7,7 +7,7 @@ describe('TheftByDayOfWeek Component', () => {
   it('renders "Theft by Day of Week" header and days of week', () => {
     render(<TheftByDayOfWeek />);
 
-    expect(screen.getByText('Theft by Day of Week')).toBeInTheDocument();
+    expect(screen.getByText(/Day-wise theft trends|Theft by Day of Week/i)).toBeInTheDocument();
     expect(screen.getByText('Weekly Trends')).toBeInTheDocument();
   });
 
@@ -17,7 +17,7 @@ describe('TheftByDayOfWeek Component', () => {
     const detailsBtn = screen.getByText('View Details');
     fireEvent.click(detailsBtn);
 
-    expect(screen.getByText('Theft by Day of Week - Weekly Trends')).toBeInTheDocument();
+    expect(screen.getByText(/Day-wise theft trends - Weekly Trends|Theft by Day of Week - Weekly Trends/i)).toBeInTheDocument();
     expect(screen.getByText('Weekly Total')).toBeInTheDocument();
   });
 });

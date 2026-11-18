@@ -30,7 +30,24 @@ This document outlines the key technical challenges, design dilemmas, architectu
 22. [Challenge 21: Unified Webpage & Window Viewport Scrollbar Architecture](#22-challenge-21-unified-webpage--window-viewport-scrollbar-architecture)
 23. [Challenge 22: Contextual Alert Notifications Architecture with Comprehensive Metadata Hierarchy](#23-challenge-22-contextual-alert-notifications-architecture-with-comprehensive-metadata-hierarchy)
 24. [Challenge 23: Production Hosting & Deployment Architecture on Microsoft IIS with URL Rewrite Engine](#24-challenge-23-production-hosting--deployment-architecture-on-microsoft-iis-with-url-rewrite-engine)
-25. [Summary & Architectural Takeaways](#25-summary--architectural-takeaways)
+25. [Challenge 24: Default Authentication Guard & Session Isolation for IIS Multi-User Deployments](#25-challenge-24-default-authentication-guard--session-isolation-for-iis-multi-user-deployments)
+26. [Challenge 25: Responsive Dynamic Viewport Height Architecture for Dashboard Event Cards](#26-challenge-25-responsive-dynamic-viewport-height-architecture-for-dashboard-event-cards)
+27. [Challenge 26: Outside-Click Dismissal Architecture for Top Navbar Popovers](#28-challenge-26-outside-click-dismissal-architecture-for-top-navbar-popovers)
+28. [Challenge 27: Controlled Datepicker Dismissal Architecture with Explicit Close & Apply Actions](#30-challenge-27-controlled-datepicker-dismissal-architecture-with-explicit-close--apply-actions)
+29. [Challenge 28: Standardized DD-MM-YYYY Date Formatting & Calendar Visual Hierarchy](#32-challenge-28-standardized-dd-mm-yyyy-date-formatting--calendar-visual-hierarchy)
+30. [Challenge 29: Single Date Value Representation for Identical Start and End Dates](#33-challenge-29-single-date-value-representation-for-identical-start-and-end-dates)
+31. [Challenge 30: Large-Screen Responsive Card Sizing & Full-Width Chart Geometry Architecture](#34-challenge-30-large-screen-responsive-card-sizing--full-width-chart-geometry-architecture)
+32. [Challenge 31: Full Vertical Graph Height Coverage & Interior Space Optimization](#35-challenge-31-full-vertical-graph-height-coverage--interior-space-optimization)
+33. [Challenge 32: Upstream Codebase Synchronization & Brand Asset Isolation Protocol](#36-challenge-32-upstream-codebase-synchronization--brand-asset-isolation-protocol)
+34. [Challenge 33: Dynamic API Store Retrieval & Searchable Popover Selector Architecture](#37-challenge-33-dynamic-api-store-retrieval--searchable-popover-selector-architecture)
+35. [Challenge 34: StoreId Parameter Propagation & Synchronized Multi-Store Telemetry Across APIs & Notification Bell](#38-challenge-34-storeid-parameter-propagation--synchronized-multi-store-telemetry-across-apis--notification-bell)
+36. [Challenge 35: Incident Report Summary & Itemized Details API Ingestion Architecture](#39-challenge-35-incident-report-summary--itemized-details-api-ingestion-architecture)
+37. [Challenge 36: Dynamic User Type Ingestion & TopNavbar Profile Dropdown Synchronization](#40-challenge-36-dynamic-user-type-ingestion--topnavbar-profile-dropdown-synchronization)
+38. [Challenge 37: Complete Store Dropdown Reset & Storage Eviction on Logout](#41-challenge-37-complete-store-dropdown-reset--storage-eviction-on-logout)
+39. [Challenge 38: Dynamic Store Dropdown Defaulting to Top Store & User Selection Retention](#42-challenge-38-dynamic-store-dropdown-defaulting-to-top-store--user-selection-retention)
+40. [Challenge 39: No Stores Assigned User State & Default Fallback Suppression](#43-challenge-39-no-stores-assigned-user-state--default-fallback-suppression)
+41. [Challenge 40: Cross-Account Store State Isolation, User-Scoped Storage & Store Resurrection Suppression](#44-challenge-40-cross-account-store-state-isolation-user-scoped-storage--store-resurrection-suppression)
+42. [Summary & Architectural Takeaways](#45-summary--architectural-takeaways)
 
 ---
 
@@ -1109,7 +1126,253 @@ When synchronizing functional updates, new reporting modules, SweetAlert modals,
 
 ---
 
-## 37. Summary & Architectural Takeaways
+## 37. Challenge 33: Dynamic API Store Retrieval & Searchable Popover Selector Architecture
+
+### The Problem
+Previously, the store pill rendered in the dashboard, analytics, and reports header was hardcoded or restricted to a static mock (`[ 🏪 HD44 UTTAM NAGAR ]`):
+- **Missing Dynamic Ingestion**: Active store lists had to be dynamically retrieved from the backend endpoint `GET http://172.20.204.238:8080/api/stores`.
+- **Duplicate Prefixes in API Data**: The API returned values where `StoreName` and `DisplayText` concatenated the StoreCode (e.g. `"HD44 - Uttam Nagar 2"`, `"HD55 - Dwarka"`, `"HH40 - GURGAON SEC-89"`), which if displayed raw inside a pill with a dedicated code badge would duplicate the code (`[ HD44 HD44 - Uttam Nagar 2 ]`).
+- **Store Search & Filtering**: Multi-store retail operations required an interactive, searchable selector enabling quick filtering across store codes, store names, and locations without taking up excessive toolbar real estate.
+- **Cross-View Synchronization**: When an operator selected a store on the Dashboard, that selection had to propagate cleanly to Analytics and Reports views and persist across browser reloads.
+
+### Technical Solution
+1. **Dynamic Ingestion & Normalization Pipeline**:
+   - Implemented `fetchStores()` in `src/utils/dashboardApi.js` connecting to `GET /api/stores` with automatic session caching (`sessionStorage.getItem('vmm_cached_stores')`) and in-flight promise deduplication.
+   - Built `normalizeStore(s)` stripping redundant prefix patterns (`/^([A-Z0-9]+)\s*[-:]\s*/i`) to compute clean, uppercase display names (e.g. `cleanName: "Uttam Nagar 2"`, `storeCode: "HD44"`).
+   - Provided resilient fallback to `DEFAULT_STORES` (matching all 6 active VMM test stores) if backend network connectivity drops.
+2. **Searchable Popover Selector Component (`SelectedStore.jsx`)**:
+   - Preserved the reference badge styling (`h-8.5 px-3 bg-white border border-slate-200/90 rounded-lg`) with store icon, sky-blue `StoreCode` badge (`HD44`), clean uppercase name (`UTTAM NAGAR`), and interactive chevron.
+   - Engineered an animated dropdown popover containing:
+     - Header with total store count badge and active pulsing status dot.
+     - Sticky search input with instant substring matching across `storeCode`, `cleanName`, and `displayText`, plus a quick clear `X` button.
+     - Scrollable store list (`max-h-56 overflow-y-auto custom-scrollbar`) highlighting the active store with emerald checkmarks.
+     - Footer telemetry note showing real-time connectivity status.
+3. **Cross-Component State Persistence**:
+   - Integrated `localStorage` and `sessionStorage` persistence via `saveSelectedStore()` and `getSavedStore()`.
+   - Dispatched a custom `vmm-store-changed` window event allowing decoupled views and header bars to instantly synchronize store changes without full page reloads.
+4. **Verification**:
+   - Unit tests created in `src/__tests__/common/SelectedStore.test.jsx` (5/5 passing).
+   - Re-verified all dependent page tests (`DashboardOverview.test.jsx`, `AnalyticsView.test.jsx`, `ReportsView.test.jsx`).
+   - Production bundle compiled cleanly in under 2.2 seconds.
+
+---
+
+## 38. Challenge 34: StoreId Parameter Propagation & Synchronized Multi-Store Telemetry Across APIs & Notification Bell
+
+### The Problem
+When integrating with backend services `POST /api/todayDashboard` and `POST /api/analyticsDashboard`:
+- **Explicit Parameter Contract**:
+  - `POST /api/todayDashboard` requires `{ "Date": "YYYY-MM-DD", "StoreId": <number> }`.
+  - `POST /api/analyticsDashboard` requires `{ "FromDate": "YYYY-MM-DD", "ToDate": "YYYY-MM-DD", "StoreId": <number> }`.
+- **String vs Number Mismatches**: Previously, components often passed store codes (e.g. `"HD44"`) rather than the database numerical `StoreId` (`6`), resulting in default/zero responses from the backend.
+- **TopNavbar Notification Bell Isolation**: The alert bell count badge and popover dropdown were not reacting when the store was selected in the dashboard or analytics views, leaving the bell displaying stale or global counts instead of store-specific loss incidents.
+- **Payload Schema Divergence**: `POST /api/analyticsDashboard` returns properties such as `TopStolenArticles` (with fields `Material`, `ItemName`, `IncidentCount`, `TotalLossAmount`), `TheftByTimeOfDay` array, and `TheftByDayOfWeek` array, which differed from the legacy mock schema.
+
+### Technical Solution
+1. **Dynamic Numerical StoreId Parameter Enforcement**:
+   - Updated `fetchDashboardRecord(payload)` in `src/utils/dashboardApi.js` to automatically extract and parse numerical `StoreId` from explicit payload, active component state, or persisted storage (`getSavedStore()`).
+   - Automatically injects normalized `Date` (`YYYY-MM-DD`) and `StoreId: Number(storeId)` into the `POST /api/todayDashboard` request body.
+   - Updated `fetchAnalyticsDashboard(payload)` to format `FromDate`, `ToDate`, and `StoreId: Number(storeId)` directly into the `POST /api/analyticsDashboard` request body.
+2. **Flexible Analytics Data Normalization Pipeline**:
+   - Normalized `TopStolenArticles` and `HighIncidentTargets`: mapped `Material` $\rightarrow$ `ArticleNo`, `ItemName` $\rightarrow$ `ArticleDesc`, `IncidentCount` $\rightarrow$ `Thefts`, and calculated accurate MRP and loss totals.
+   - Normalized `TheftByTimeOfDay` and `TheftByDayOfWeek`: dynamically wrapped array payloads into `{ TimeSlots, TotalThefts }` and `{ Days, WeeklyTotal }` structures, ensuring 100% compatibility with chart rendering engines.
+3. **Synchronized TopNavbar Notification Bell & Popover**:
+   - Equipped `TopNavbar.jsx` with an active `vmm-store-changed` window listener.
+   - On store change or initial load, `loadLossAlerts(newStore)` calls `fetchDashboardRecord({ StoreId: newStore.storeId })`.
+   - The bell count badge (`lossCount`) and dropdown alerts list (`alerts`) immediately update to reflect the specific store's incidents and alarms.
+   - Provided fallback injection of store code and name on incidents so alert notification cards always display the selected store's credentials.
+4. **Verification**:
+   - Full test suite verified: **84/84 tests passing across 22 test suites (100% green)**.
+   - Linter verified: **0 errors**.
+   - Production build verified: clean compilation in 1.80s.
+
+---
+
+## 39. Challenge 35: Incident Report Summary & Itemized Details API Contract Integration (`/api/incidentReportSummary` & `/api/incidentReportDetails`)
+
+### The Problem
+When expanding multi-store reporting across date ranges:
+1. **API Endpoint Realignment**:
+   - The primary summary endpoint expected by the backend service is `POST /api/incidentReportSummary` (replacing legacy `/api/incidentReport`).
+   - Request payload contract:
+     ```json
+     {
+       "FromDate": "2026-09-25",
+       "ToDate": "2026-09-30",
+       "StoreCode": "HD44",
+       "EventType": "Loss",
+       "PageNumber": 1,
+       "PageSize": 10
+     }
+     ```
+   - First Grid response format contains `Summary` metrics (`TotalTags`, `Untagged`, `TheftAlerts`, `PotentialLoss`, `PotentialLossDisplay`) and `Records` (`SrNo`, `Date`, `StoreCode`, `StoreName`, `EventType`, `ArticleCount`, `Qty`, `Amount`, `AmountDisplay`).
+2. **Itemized Drilldown Modal Contract**:
+   - The second grid modal calls `POST /api/incidentReportDetails`.
+   - Request payload contract:
+     ```json
+     {
+       "Date": "26-09-2026",
+       "StoreCode": "HD44",
+       "EventType": "Loss",
+       "PageNumber": 1,
+       "PageSize": 10
+     }
+     ```
+   - Previous implementation was running date strings through ISO converters which mutated `"26-09-2026"` into `"2026-09-26"` and erroneously injected redundant `FromDate`/`ToDate`/`StartDate`/`EndDate` properties into the single-date request body.
+3. **EventType Value Mappings**:
+   - Previous code mapped `"Loss"` to `"Theft"` and `"Checkout"` to `"Untagged"`, which failed validation on newer backend services expecting `"Loss"` and `"Checkout"`.
+4. **Modal Itemized Table Display**:
+   - The second grid response returns itemized details with `Date`, `Time`, `StoreCode`, `StoreName`, `ArticleNo`, `ArticleDescription`, `MRP`, `MRPDisplay`, `Qty`, `Amount`, `AmountDisplay`, `EventType`.
+
+### Technical Solution
+1. **`fetchIncidentReportSummary` URL & Schema Alignment**:
+   - Updated primary fetch target to `${API_BASE_URL}/api/incidentReportSummary` with automatic fallback to `/api/incidentReport` if a 404 is encountered.
+   - Enforced `{ FromDate, ToDate, StoreCode, EventType, PageNumber, PageSize }` payload structure, passing `StoreId` if available and preserving `"Loss"` / `"Checkout"` values.
+   - Directly ingested backend `data.Summary` metrics without requiring a redundant parallel call to `/api/incidentReportDetails`.
+2. **`fetchIncidentReportDetails` Single-Date Request Contract**:
+   - Preserved `payload.Date` directly (e.g. `"26-09-2026"`) without unintended ISO conversion or redundant date field injection.
+   - Accurately mapped `mrpDisplay: item.MRPDisplay || formatCurrency(safeMrp)` and `amountDisplay: item.AmountDisplay || formatCurrency(safeAmt)`.
+3. **Seamless Client & Server-Side Pagination**:
+   - Supported both server-paginated and full-record payloads in `ReportsView.jsx`. When the backend returns total records exceeding the current page, full multi-page datasets are seamlessly fetched on export or printing.
+4. **Verification**:
+   - Full test suite verified: **84/84 tests passing across 22 test suites (100% green)**.
+   - Linter verified: **0 errors**.
+   - Production bundle built cleanly with Vite in 1.77s.
+
+---
+
+## 40. Challenge 36: Dynamic User Type Ingestion & TopNavbar Profile Dropdown Synchronization
+
+### The Problem
+In the application's top navigation bar, the user profile popover displayed a hardcoded `"Store Manager"` subtitle under the user's name:
+- **Hardcoded Placeholder**: Regardless of whether the authenticated user was an `"Admin"`, `"Security Officer"`, or `"Area Manager"`, the dropdown rendered static text `"Store Manager"`.
+- **API Field Name Variations**: The backend login endpoint (`POST /api/login`) returns the role under fields such as `User Type`, `UserType`, or `userType`, either at the root response level or nested within the `User` object.
+- **State Propagation Gap**: `Login.jsx` only dispatched `{ username }` to `onLogin`, discarding role/userType properties and leaving `TopNavbar` without access to the actual user type.
+
+### Technical Solution
+1. **Dynamic Login API Ingestion (`src/utils/authApi.js`)**:
+   - Expanded role parsing to support all naming variations: `userObj['User Type']`, `userObj.UserType`, `userObj.userType`, `userObj.User_Type`, `data['User Type']`, `data.UserType`, `data.userType`, `data.Role`, etc.
+   - Attached normalized `userType` and `'User Type'` to the returned `user` object.
+2. **Session State & Persistence (`src/components/auth/Login.jsx` & `App.jsx`)**:
+   - Forwarded `userType` and `User Type` through `onLogin` to `App.jsx` where it is committed to `sessionStorage` in `auth_user`.
+3. **Reactive TopNavbar Profile Display (`src/components/layout/TopNavbar.jsx`)**:
+   - Resolved `userType` dynamically from the active `user` prop or stored session (`auth_user`), falling back gracefully if not yet populated.
+   - Replaced static `"Store Manager"` in the profile dropdown popover with dynamic `{userType}`.
+4. **Verification**:
+   - Added unit test: `renders dynamic user type from login API user object`.
+   - Full test suite verified: **85/85 tests passing across 22 test suites (100% green)**.
+   - Linter verified: **0 errors**.
+   - Production bundle compiled cleanly with Vite in 1.58s.
+
+---
+
+## 41. Challenge 37: Complete Store Dropdown Reset & Storage Eviction on Logout
+
+### The Problem
+When a user logged out of the application:
+- **Persistent Store State Leakage**: The active store selected during the session (e.g. `HD55 - Dwarka`) remained stored in `localStorage` (`vmm_selected_store`), `sessionStorage` (`vmm_selected_store`), and cached memory lists (`vmm_cached_stores`).
+- **Failure to Reset on Sign Out**: The logout routine in `App.jsx` and `TopNavbar.jsx` cleared authentication tokens (`auth_token` and `auth_user`), but neglected to evict store preferences or trigger store reset events across components.
+- **Cross-Account Pollution**: When another user or the same user re-authenticated, the store dropdown continued displaying the previous session's store rather than resetting to the canonical default (`HD44 - UTTAM NAGAR`).
+
+### Technical Solution
+1. **Centralized Eviction Utility (`src/utils/dashboardApi.js`)**:
+   - Implemented `clearSavedStore()` which purges `vmm_selected_store` and `vmm_cached_stores` from both `localStorage` and `sessionStorage`, resets in-memory caching pointers, and dispatches global `vmm-store-changed` and `vmm-store-reset` events with default store payload (`HD44 - UTTAM NAGAR`).
+2. **Synchronized Logout Handlers (`src/App.jsx` & `src/components/layout/TopNavbar.jsx`)**:
+   - Integrated `clearSavedStore()` into `handleLogout` in `App.jsx` and the user profile popover's Sign Out button in `TopNavbar.jsx`.
+3. **Reactive Store Selector Reset (`src/components/common/SelectedStore.jsx`)**:
+   - Enhanced `SelectedStore.jsx` event listeners to intercept `vmm-store-reset` and `e.detail.reset`, resetting active store state, clearing search filter inputs, and closing popovers immediately.
+4. **Verification**:
+   - Added automated test: `resets store selection to default HD44 when clearSavedStore is executed`.
+   - Verified full suite: **86/86 tests passing across 22 test suites (100% green)**.
+   - Linter verified: **0 errors**.
+   - Production bundle compiled cleanly with Vite in 1.59s.
+
+---
+
+## 42. Challenge 38: Dynamic Store Dropdown Defaulting to Top Store & User Selection Retention
+
+### The Problem
+In the store selector dropdown:
+- **Hardcoded Default Store**: The component initialized with a hardcoded fallback (`HD44 - UTTAM NAGAR`). Even when `fetchStores()` retrieved the live store list from `GET /api/stores`, it kept matching the hardcoded `HD44` rather than defaulting to the first/top store in the list.
+- **Incorrect Initial Labeling**: The dropdown header overview displayed `Selected Store: HD44 Uttam Nagar 2` regardless of whether the user had chosen that store or whether it was top in the live server response.
+- **Case Distortion**: The trigger button forced `uppercase`, mutating title-case store names.
+
+### Technical Solution
+1. **Dynamic Top Store Resolution (`src/components/common/SelectedStore.jsx`)**:
+   - Refactored `useState` and `loadStores` to dynamically default to `list[0]` (the top store in the dropdown) whenever no explicit user selection exists in storage (`!saved?.userSelected`).
+2. **Explicit User Selection Retention**:
+   - Enhanced `handleSelectStore` to attach `userSelected: true` to the store record when a user manually clicks an option in the dropdown.
+   - On page mounts and tab switches, if `saved.userSelected === true`, that exact selection is preserved and displayed; otherwise, the selector defaults to `list[0]`.
+3. **Dynamic Reset Fallback (`src/utils/dashboardApi.js`)**:
+   - Updated `clearSavedStore()` and `handleReset` to derive the reset store dynamically from `cachedStoresList?.[0] || DEFAULT_STORES[0]`, eliminating hardcoded store codes.
+4. **Preserved Store Casing & Clean Typography**:
+   - Removed aggressive `uppercase` CSS class from the trigger button so store names faithfully render in their API-returned title or uppercase formatting.
+5. **Render-Loop Prevention**:
+   - Decoupled `onStoreChange` callback using `useRef` to prevent re-triggering the store loader effect on parent re-renders.
+6. **Verification**:
+   - Updated unit tests in `src/__tests__/common/SelectedStore.test.jsx` (6/6 passing).
+   - Verified full test suite: **86/86 tests passing across 22 test files (100% green)**.
+   - Verified production build: **0 errors**.
+
+---
+
+## 43. Challenge 39: No Stores Assigned User State & Default Fallback Suppression
+
+### The Problem
+When a user logged in who had no assigned store facilities (i.e., `GET /api/stores` returned `Code: 0` or an empty array `Stores: []`):
+- **False Fallback to Dummy Stores**: The store data loader in `src/utils/dashboardApi.js` was written to fall back to `DEFAULT_STORES` (all 6 pre-configured mock stores) whenever `rawStores.length === 0`. Consequently, an unassigned user was incorrectly presented with every store in the company.
+- **Misleading Selected Store Pill**: The dashboard header and top trigger button displayed `HD44 - UTTAM NAGAR 2` instead of accurately reflecting that zero stores were assigned to the logged-in user account.
+- **Spurious Telemetry Loading**: Downstream dashboard, analytics, and incident reports components attempted to load metrics using invalid or unassigned store identifiers, risking server 400/500 errors.
+
+### Technical Solution
+1. **Suppressed Fallback on Valid Zero-Store Response (`src/utils/dashboardApi.js`)**:
+   - Refactored `fetchStores()` to detect when the API explicitly returns an empty array `[]` or `Code: 0` / `"No store assigned"`.
+   - In this state, it caches an empty array `[]` in `sessionStorage` and returns `[]` immediately without reverting to `DEFAULT_STORES`.
+2. **First-Class "No Stores Assigned" UI State (`src/components/common/SelectedStore.jsx`)**:
+   - Initialized store state defensively from session cache and evaluated `noStoresAssigned = !loading && stores.length === 0`.
+   - **Trigger Button**: Displays `"No stores assigned"` with an amber warning icon and muted styling when no facilities are allocated to the user.
+   - **Dropdown Header**: Renders `"0 Stores"` counter badge and an `"Unassigned"` status tag.
+   - **Empty State Card**: In place of the search input and store list, renders a clear empty state with a Store icon, `"No stores assigned"` heading, `"Your user account currently has no assigned store facilities."` description, and `"Contact your system administrator to assign store locations to your account."` guidance.
+3. **Safe Downstream Telemetry Hand-off**:
+   - Handled `noStore: true` in the active store object, preventing spurious API queries across `DashboardOverview`, `AnalyticsView`, `ReportsView`, and `TopNavbar` bell notifications.
+4. **Automated Unit Testing & Verification**:
+   - Added unit test in `src/__tests__/common/SelectedStore.test.jsx`: `displays "No stores assigned" when API returns 0 stores for user`.
+   - Verified all 87 tests passing across 22 test suites (100% green).
+   - Zero linter errors and verified production build in `dist/`.
+
+---
+
+## 44. Challenge 40: Cross-Account Store State Isolation, User-Scoped Storage & Store Resurrection Suppression
+
+### The Problem
+When a user with no assigned stores (e.g. `mukesh`) logged into the application:
+- **Temporary Correct State Followed by Stale Store Resurrection**: The dashboard initially presented the expected `"No stores assigned"` trigger button and empty state card. However, after brief activity, background syncs, or component re-renders, the store selector unexpectedly flipped to showing an active store such as `HD55 - Dwarka`.
+- **Global Storage Cross-Pollination**: `localStorage` (`vmm_selected_store`) was stored globally without user tagging. When a previous administrator or user tested other store codes (like `HD55`), that preference survived in storage indefinitely.
+- **Aggressive Resurrection in Store Matcher**: In `SelectedStore.jsx`, when comparing `saved.storeCode` against the user's assigned store list (`list`), the logic contained a fallback: `if (!storeToSelect) storeToSelect = saved;`. This caused any store stored in storage from a previous account to resurrect and override the active account's permissions.
+- **Login State Cleanliness Gap**: `Login.jsx` and `App.jsx` set session credentials but did not clear prior store caches or storage keys on new login events.
+- **Dispatched Mock Stores on Reset**: `clearSavedStore()` dispatched a synthetic event with `DEFAULT_STORES[0]` (`HD44`), causing unassigned user components to listen and bind to dummy stores.
+
+### Technical Solution
+1. **User-Scoped Store Storage (`src/utils/dashboardApi.js`)**:
+   - Implemented `getCurrentUsername()` to dynamically extract the active username from session credentials.
+   - Enhanced `saveSelectedStore()` to attach `authUsername: currentUsername`.
+   - Enhanced `getSavedStore()` to cross-check `parsed.authUsername === currentUsername`. If a store was recorded by a different user, it is immediately discarded and purged from storage.
+2. **Eliminated Out-of-Scope Store Resurrection (`src/components/common/SelectedStore.jsx`)**:
+   - Removed the legacy `if (!storeToSelect) storeToSelect = saved;` fallback. An authenticated user can only bind to stores strictly returned in their assigned `/api/stores` response.
+   - Refactored `activeStore` initial state to default defensively to `{ noStore: true, storeName: 'No stores assigned', cleanName: 'No stores assigned' }` rather than risking stale values.
+   - Hardened `noStoresAssigned` evaluation to check `(!loading && stores.length === 0) || activeStore?.noStore === true || stores.length === 0`.
+3. **Guaranteed Login & Logout State Reset (`src/components/auth/Login.jsx` & `src/App.jsx`)**:
+   - Integrated `clearSavedStore(true)` into `Login.jsx` and `handleLogin` in `App.jsx`, ensuring that every login event starts with zero store pollution and a guaranteed fresh API fetch.
+4. **Defensive Downstream Telemetry Hand-off**:
+   - Guarded `DashboardOverview`, `TopNavbar`, `AnalyticsView`, and `ReportsView` to explicitly verify `!store.noStore` before issuing telemetry queries with store parameters.
+5. **Automated Testing & Verification**:
+   - Added automated test in `src/__tests__/common/SelectedStore.test.jsx`: `ignores stale store in storage from another user when API returns 0 stores and displays "No stores assigned"`.
+   - Verified all 88 unit tests passing across 22 test files (100% green).
+   - Zero linter errors and verified production build in `dist/`.
+
+---
+
+## 45. Summary & Architectural Takeaways
 
 | Feature / Area | Initial Challenge | Final Solution | Architectural Benefit |
 | :--- | :--- | :--- | :--- |
@@ -1126,14 +1389,14 @@ When synchronizing functional updates, new reporting modules, SweetAlert modals,
 | **React DataTable Component** | Third-party packages conflict with React 19 / styled-components | Custom `src/components/common/DataTable.jsx` implementing full React DataTable schema | Reusable, zero-dependency, selectable rows, pagination, and skeleton loading |
 | **Export Split Button** | Button and dropdown arrow had mismatched heights and colors | Enclosed in `inline-flex items-stretch h-9 rounded-xl` with transparent sub-buttons | 100% pixel alignment and flawless visual cohesiveness |
 | **Sort Icon Visibility** | Faint gray sort arrows (`opacity-40`) were hard to see | Upgraded to `text-slate-400 stroke-[2]` and active blue `stroke-[2.5]` | High accessibility and instant sorting affordance |
-| **Isolated Print / PDF** | Browser print printed sidebar, navbar, and background UI | `@media print` rules isolating `#printable-report-area` with letterhead | Clean, professional PDF and printer output with table only |
+| **Isolated Print / PDF** | Browser print printed sidebar, navbar, and background UI | `@media print` rules isolating `#printable-report-area` with letterhead | Clean professional PDF and printer output with table only |
 | **Row Typographic Parity** | Mismatched font sizes and bulky background chips in cells | Uniform 11px font size, clean text for EPC/Qty, date-only column | Seamless visual density, clean minimalism, and zero distraction |
 | **Intra-Row Uniformity** | EventType badge colors and variable font weights clashed | Solid `bg-rose-50`/`bg-sky-50` with `rounded-xl border border-slate-300` and `text-slate-800` | Reference-accurate styling matching search input geometry and palette |
 | **Table Text Selection** | Drag-scrolling hijacked mouse and blocked text selection | Removed drag listeners and enabled `select-text` with 5px scrollbar | Unrestricted text highlighting, cell copying, and smooth scrolling |
 | **Streamlined Export** | Redundant CSV option cluttered export menu | Focused on Excel (.xlsx), isolated Print/PDF, and JSON | Streamlined operational workflows without format confusion |
 | **Visual Aesthetics** | Generic flat panels without identity | Dual-tone 2px borders, themed gradient headers, live ping dots | Distinct, cohesive security-themed design system |
 | **Data Integrity** | Unformatted amounts, trailing hyphens, copy clutter | Indian currency formatting, conditional strings, clean chips | High operational trust and zero UI glitches |
-| **Test Automation Suite** | Zero automated tests; risk of regressions in 20 components | Vitest + React Testing Library + JSDOM suite across all 20 components + App root | 100% green tests (21/21 files, 73/73 tests), 0 linter errors, production build verified |
+| **Test Automation Suite** | Zero automated tests; risk of regressions in 20 components | Vitest + React Testing Library + JSDOM suite across all 20 components + App root | 100% green tests (22/22 files, 88/88 tests), 0 linter errors, production build verified |
 | **Webpage Scrollbar** | Main window had default wide, blocky OS scrollbar | Global `::-webkit-scrollbar` & W3C `thin` applied to `html`, `body` | Seamless visual parity between webpage and interior cards |
 | **Alert Notifications** | Generic abstract labels without actionable product details | Article description as main title, Article No, Store Code & Name, Time | Instant, actionable incident context directly from top navbar |
 | **Microsoft IIS Hosting** | Deep route refreshes produce 404 errors on IIS | `public/web.config` with URL Rewrite rule and static MIME mappings | Flawless production SPA routing, zero 404s on refresh, auto-packaged in `dist` |
@@ -1146,6 +1409,15 @@ When synchronizing functional updates, new reporting modules, SweetAlert modals,
 | **Large-Screen Analytics** | Narrow 520px charts and small 192px pie cards on 1704px screens | 680px full-width viewBox, 320px 3D pie, items-stretch, 425px min-heights | Full viewport balance, zero side gutters, bold charts, generous sizing |
 | **Vertical Graph Coverage** | Chart floating in vertical center with large blank space top/bottom | 290px viewBoxHeight, 226px bar height (+53%), streamlined padding | Graph covers entire card interior height without awkward voids |
 | **Upstream Sync & Asset Isolation** | Central repo updates risk overwriting custom retailer assets | Targeted checkout excluding `public/assets` + defensive `onError` fallbacks | Clean synchronization of upstream features while preserving custom branding |
+| **Dynamic Store Selector** | Hardcoded static store pill in dashboard header | Dynamic `GET /api/stores` ingestion + searchable dropdown popover with normalized store labels and persistence | Zero duplicate prefixes, instant fuzzy search across code/name, persistent store selection |
+| **StoreId & Bell Sync** | Store codes passed instead of numeric StoreId; isolated bell count | Automatic `StoreId: <number>` extraction for todayDashboard/analyticsDashboard + real-time navbar bell sync via `vmm-store-changed` | Strict backend contract adherence, instant store-filtered telemetry, synced notification bell |
+| **Report Summary & Details APIs** | Legacy `/api/incidentReport` & mutated dates in itemized modal queries | `POST /api/incidentReportSummary` with native `Summary` KPI parsing & exact `Date: "DD-MM-YYYY"` drilldown for `/api/incidentReportDetails` | Exact contract alignment for both grid levels, lossless pagination, and multi-store reporting |
+| **Dynamic User Type Display** | Hardcoded static "Store Manager" in user profile dropdown | Dynamic ingestion of `User Type` / `UserType` from login API with dedicated `Role` icon key-value layout | Displays user initials, username icon, and a dedicated `Role` row with `ShieldCheck` icon on left and dynamic badge on right |
+| **Store Dropdown Reset on Logout** | Store selection persisted across sessions after logout | Purges `vmm_selected_store` & dispatches `vmm-store-reset` on logout to restore default `HD44` | Clean session teardown, zero cross-user store state leakage, and instant UI synchronization |
+| **Top Store Default & Selection Display** | Hardcoded `HD44 Uttam Nagar 2` showed by default, ignoring list order & user choices | Defaults to `list[0]` (top store in dropdown) when no choice made; retains and displays user's selected store name faithfully | Zero hardcoded default distortion, accurate server-driven initial store, and persistent user selection |
+| **No Stores Assigned Handling** | Empty API store response fell back to 6 dummy stores | Detected empty array, suppressed dummy fallback, and rendered dedicated "No stores assigned" empty state card & amber trigger badge | Accurate multi-tenant security boundary, zero fake store exposure, clear administrator instructions |
+| **User-Scoped Store Isolation** | Stale store in `localStorage` from previous users resurrected unassigned accounts | Scoped stored stores to `authUsername`, purged on login, and eliminated out-of-scope fallback resurrection | Complete cross-user session hygiene; unassigned accounts permanently stay on "No stores assigned" |
+
 
 
 

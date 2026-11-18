@@ -9,6 +9,7 @@ import {
   fetchIncidentReportSummary,
   fetchIncidentReportDetails,
   formatCurrency,
+  getSavedStore,
 } from '../../utils/dashboardApi';
 import * as XLSX from 'xlsx';
 import {
@@ -49,7 +50,11 @@ const ReportsView = () => {
   // -------------------------------------------------------------
   // 1. Global / Header Filter State
   // -------------------------------------------------------------
-  const [selectedStore, setSelectedStore] = useState('all');
+  const [selectedStore, setSelectedStore] = useState(() => {
+    const saved = getSavedStore();
+    if (saved?.noStore) return 'none';
+    return saved?.storeCode || 'all';
+  });
   const [dateRange, setDateRange] = useState(() => {
     const today = new Date();
     const formattedToday = formatApiDate(today);
@@ -197,9 +202,14 @@ const ReportsView = () => {
       const effectivePageSize = pageSize === 'All' ? 10000 : Number(pageSize);
 
       try {
+        const storeObj = typeof store === 'object' ? store : getSavedStore();
+        const storeCodeVal = typeof store === 'string' ? store : (storeObj?.noStore ? 'none' : (storeObj?.storeCode || 'all'));
+        const storeIdVal = (!storeObj?.noStore && storeObj?.storeId) ? Number(storeObj.storeId) : undefined;
+
         const res = await fetchIncidentReportSummary({
           Preset: preset,
-          StoreCode: store !== 'all' ? store : undefined,
+          StoreCode: storeCodeVal !== 'all' && storeCodeVal !== 'none' ? storeCodeVal : undefined,
+          StoreId: storeIdVal,
           FromDate: fromDate || undefined,
           ToDate: toDate || undefined,
           EventType: eventType !== 'All' ? eventType : undefined,
@@ -227,6 +237,19 @@ const ReportsView = () => {
   useEffect(() => {
     loadMainReport();
   }, [selectedStore, dateRange.label, dateRange.fromDate, dateRange.toDate]);
+
+  // Synchronize with store selector changes across other views/popovers
+  useEffect(() => {
+    const handleGlobalStoreChange = (e) => {
+      const newStore = e.detail;
+      if (newStore) {
+        setSelectedStore(newStore.noStore ? 'none' : (newStore.storeCode || 'all'));
+        loadMainReport({ store: newStore });
+      }
+    };
+    window.addEventListener('vmm-store-changed', handleGlobalStoreChange);
+    return () => window.removeEventListener('vmm-store-changed', handleGlobalStoreChange);
+  }, [loadMainReport]);
 
   // Debounce server search for main summary table
   const prevMainSearchQuery = useRef(mainSearchQuery);
@@ -370,10 +393,11 @@ const ReportsView = () => {
     loadMainReport({ fromDate: from, toDate: to, page: 1 });
   };
 
-  const handleStoreChange = (storeId) => {
-    setSelectedStore(storeId);
+  const handleStoreChange = (storeObj) => {
+    const storeCode = typeof storeObj === 'object' ? storeObj.storeCode : storeObj;
+    setSelectedStore(storeCode || 'all');
     setMainCurrentPage(1);
-    loadMainReport({ store: storeId, page: 1 });
+    loadMainReport({ store: storeCode, page: 1 });
   };
 
   // Main table search & pagination
@@ -1203,7 +1227,7 @@ const ReportsView = () => {
     <div className="space-y-4">
       {/* 1. Header with Store & Date Range Filters (Hidden on Print) */}
       <PageHeader title="Reports" className="no-print">
-        <SelectedStore storeCode="HD44" storeName="UTTAM NAGAR" location="Delhi" />
+        <SelectedStore onStoreChange={handleStoreChange} />
         <DateFilter selectedDate={dateRange.label} onDateChange={handleDateChange} />
       </PageHeader>
 
