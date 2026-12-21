@@ -102,25 +102,38 @@ const DashboardOverview = () => {
     }
   }, [triggerBlinkForIncident]);
 
-  // Real-time Live Stream processor: instantly updates UI without refreshing or calling todayDashboard
+  // Real-time Live Stream processor: directly updates cards & alarm list from WebSocket payloads
   const handleLiveStreamData = useCallback((livePayload) => {
     if (!livePayload) return;
 
-    // Handle new_record event from liveCheck
-    if (livePayload.event === 'new_record' || livePayload.hasNew) {
-      loadData(selectedStoreRef.current, true);
+    const eventType = String(livePayload.event || '').toLowerCase();
+    const changeType = String(livePayload.changeType || livePayload.ChangeType || '').toLowerCase();
+    const isDeleteEvent = eventType === 'record_deleted' || Boolean(livePayload.isDeleted || livePayload.IsDeleted) || changeType === 'delete';
+    const isInsertEvent = eventType === 'new_record' || Boolean(livePayload.hasNew || livePayload.HasNew) || changeType === 'insert';
+    const isSnapshotEvent = eventType === 'snapshot';
+    const hasDashboardPayload = Boolean(
+      livePayload.Summary ||
+      livePayload.TotalTags != null ||
+      livePayload.SecurityIncidents ||
+      livePayload.Incidents
+    );
+
+    // Lightweight signal without inline Summary/Incidents -> fall back to refetching
+    if ((isInsertEvent || isDeleteEvent) && !hasDashboardPayload) {
+      loadData(selectedStoreRef.current, isInsertEvent);
       return;
     }
 
-    // Case 1: Full dashboard update (has Summary, TotalTags, or SecurityIncidents)
-    if (livePayload.Summary || livePayload.TotalTags != null || livePayload.SecurityIncidents || livePayload.Incidents) {
+    // Case 1: Full dashboard update (new_record, record_deleted, snapshot, or live push with Summary/Incidents)
+    if (hasDashboardPayload) {
       const normalized = normalizeDashboardData(livePayload);
       if (normalized) {
         let incidentList = Array.isArray(normalized.incidents) ? [...normalized.incidents] : [];
         const prevIds = new Set(prevIncidentsRef.current.map((i) => i.id || i.epc));
         const newlyAdded = incidentList.filter((i) => !prevIds.has(i.id || i.epc));
 
-        const shouldBlink = !isInitialMountRef.current && (
+        const shouldBlink = !isDeleteEvent && !isSnapshotEvent && !isInitialMountRef.current && (
+          isInsertEvent ||
           newlyAdded.length > 0 ||
           incidentList.length > prevIncidentsRef.current.length
         );
@@ -132,8 +145,13 @@ const DashboardOverview = () => {
             ...incidentList.filter((i) => (i.id || i.epc) !== (latestItem.id || latestItem.epc)),
           ];
           triggerBlinkForIncident(latestItem.id);
+        } else if (isDeleteEvent) {
+          setBlinkingIncidentId((prev) => (
+            prev && incidentList.some((i) => i.id === prev) ? prev : null
+          ));
         }
 
+        isInitialMountRef.current = false;
         prevIncidentsRef.current = incidentList;
         setMetrics({ ...normalized, incidents: incidentList });
       }
@@ -194,7 +212,9 @@ const DashboardOverview = () => {
     const pad = (n) => String(n).padStart(2, '0');
     setLastSyncTime(`${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`);
     setStreamStatus('connected');
-    broadcastDashboardSync(livePayload);
+    if (!hasDashboardPayload && !isInsertEvent && !isDeleteEvent && !isSnapshotEvent) {
+      broadcastDashboardSync(livePayload);
+    }
   }, [loadData, triggerBlinkForIncident]);
 
   useEffect(() => {
@@ -203,7 +223,7 @@ const DashboardOverview = () => {
     // 1. Initial snapshot fetch
     loadData();
 
-    // 2. Real-time Live Stream (SSE) subscription
+    // 2. Real-time Live Stream (WebSocket) subscription
     const unsubscribe = subscribeToLiveStream(
       (liveData) => {
         if (!ignore && liveData) {

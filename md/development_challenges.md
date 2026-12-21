@@ -47,7 +47,10 @@ This document outlines the key technical challenges, design dilemmas, architectu
 39. [Challenge 38: Dynamic Store Dropdown Defaulting to Top Store & User Selection Retention](#42-challenge-38-dynamic-store-dropdown-defaulting-to-top-store--user-selection-retention)
 40. [Challenge 39: No Stores Assigned User State & Default Fallback Suppression](#43-challenge-39-no-stores-assigned-user-state--default-fallback-suppression)
 41. [Challenge 40: Cross-Account Store State Isolation, User-Scoped Storage & Store Resurrection Suppression](#44-challenge-40-cross-account-store-state-isolation-user-scoped-storage--store-resurrection-suppression)
-42. [Summary & Architectural Takeaways](#45-summary--architectural-takeaways)
+42. [Challenge 41: Real-Time WebSocket Integration Replacing /api/liveCheck HTTP Polling](#45-challenge-41-real-time-websocket-integration-replacing-apilivecheck-http-polling)
+43. [Challenge 42: Live WebSocket INSERT/DELETE/Snapshot Push Handling & Dynamic Store Subscription](#46-challenge-42-live-websocket-insertdeletesnapshot-push-handling--dynamic-store-subscription)
+44. [Challenge 43: WebSocket StrictMode Handshake Abort Fix ("closed before the connection is established")](#47-challenge-43-websocket-strictmode-handshake-abort-fix-closed-before-the-connection-is-established)
+45. [Summary & Architectural Takeaways](#48-summary--architectural-takeaways)
 
 ---
 
@@ -1372,7 +1375,76 @@ When a user with no assigned stores (e.g. `mukesh`) logged into the application:
 
 ---
 
-## 45. Summary & Architectural Takeaways
+## 45. Challenge 41: Real-Time WebSocket Integration Replacing /api/liveCheck HTTP Polling
+
+### The Problem
+Real-time dashboard updates previously relied on 2.5-second HTTP polling against `/api/liveCheck`:
+- **Polling Overhead & Latency**: Every open browser tab generated continuous HTTP GET traffic (`?lastMaxTagId=...`) every 2.5 seconds even when no new gate events occurred, introducing up to 2.5 seconds of alert latency.
+- **Sentinel Zero Ambiguity**: The polling loop initialized `lastMaxTagId = 0`, which could misclassify the first positive tag ID after an initial `maxTagId: 0` baseline response as a connection event rather than a new record.
+- **Test Network Isolation**: Moving to a direct WebSocket URL (`ws://172.20.204.166:8080/api/liveWs`) requires mocking `WebSocket` in jsdom so automated tests never attempt live LAN socket connections.
+
+### Technical Solution
+1. **Shared Singleton WebSocket Stream (`src/utils/dashboardApi.js`)**:
+   - Replaced `pollLiveCheck` and `setInterval` polling in `subscribeToLiveStream` with a single shared `WebSocket` connection targeting `import.meta.env?.VITE_LIVE_WS_URL || 'ws://172.20.204.166:8080/api/liveWs'`.
+   - Added exponential backoff reconnection (`2s` base up to `15s` max) on unexpected closes, with `isIntentionalClose` guard and clean timer/socket teardown when the last subscriber unsubscribes.
+   - Added stale-socket protection (`if (ws !== liveSocket) return;`) across all socket event handlers.
+2. **Flexible Message Normalization & Sentinel Fix**:
+   - Switched `lastMaxTagId` sentinel from `0` to `null` so an initial `maxTagId: 0` baseline is handled accurately.
+   - Added `handleLiveWsMessage()` supporting JSON `new_record` / `hasNew` / `maxTagId` events, plain text triggers, full dashboard snapshots, incident arrays/objects, and silent handling of `ping`/`pong`/`heartbeat` frames.
+3. **Environment Configuration & Consumer Comments**:
+   - Configured `VITE_WS_URL=ws://172.20.204.166:8080/api/liveWs` in `.env.production` (with `getLiveWsUrl()` checking `VITE_WS_URL`, then `VITE_LIVE_WS_URL`, then default `ws://172.20.204.166:8080/api/liveWs`).
+   - Updated stream comments in `DashboardOverview.jsx` and `TopNavbar.jsx` to reflect WebSocket delivery while preserving the existing `subscribeToLiveStream` contract.
+4. **Testing & Verification**:
+   - Added a `MockWebSocket` implementation in `src/test/setup.js` to isolate jsdom tests from live network calls.
+   - Added unit tests in `src/__tests__/utils/dashboardApi.liveWs.test.js` covering connection sharing, `maxTagId` progression, `hasNew`/text/snapshot/heartbeat handling, backoff reconnect, and clean teardown.
+
+---
+
+## 46. Challenge 42: Live WebSocket INSERT/DELETE/Snapshot Push Handling & Dynamic Store Subscription
+
+### The Problem
+The backend `LiveWebSocketService` pushes rich `Summary`, `Incidents`, and `SecurityIncidents` payloads for **INSERT** (`event: 'new_record'`, `hasNew: true`, `changeType: 'insert'`), **DELETE** (`event: 'record_deleted'`, `isDeleted: true`, `changeType: 'delete'`), and **`snapshot`** events, and supports dynamic store switching via `{ action: 'subscribe', storeId, storeCode }`:
+- **Redundant HTTP Refetches**: `DashboardOverview` and `TopNavbar` previously refetched `/api/todayDashboard` whenever `new_record` arrived even when fresh `Summary`/`Incidents` were already included in the WebSocket message.
+- **Missing DELETE & Snapshot Support**: `record_deleted` events were not recognized cleanly, and `TopNavbar` did not normalize raw PascalCase `Summary`/`SecurityIncidents` payloads pushed over WebSocket.
+- **Store Switch Drift**: Changing stores in the dropdown or reconnecting the WebSocket did not send `{ action: 'subscribe', storeId, storeCode }` to the backend socket.
+- **Dev Proxy WebSocket Support**: `vite.config.js` `/api` proxy lacked `ws: true` for proxied WebSocket upgrades.
+
+### Technical Solution
+1. **Dynamic Store Subscription (`src/utils/dashboardApi.js`)**:
+   - Added and exported `sendLiveStoreSubscription(store)` to emit `{ action: 'subscribe', storeId, storeCode }` (or `{ action: 'subscribe', storeCode: 'all' }`) while ignoring `noStore` accounts.
+   - Automatically invokes `sendLiveStoreSubscription` on `saveSelectedStore()` and on `ws.onopen` so store switches and reconnects stay synchronized with the backend.
+2. **Full INSERT / DELETE / Snapshot Event Routing (`src/utils/dashboardApi.js`)**:
+   - Normalized routing for `new_record`, `record_deleted`, and `snapshot` events (including `isDeleted`, `hasNew`, `changeType`, and plain-text fallbacks).
+   - Skips redundant `broadcastDashboardSync` calls when full inline dashboard data (`Summary`/`TotalTags`/`SecurityIncidents`/`Incidents`) is present, preserving single-delivery semantics across `liveSubscribers`.
+3. **Zero-Polling Direct Updates (`DashboardOverview.jsx` & `TopNavbar.jsx`)**:
+   - Updated both components to apply inline `Summary`/`Incidents` directly on `new_record`, `record_deleted`, and `snapshot` without extra HTTP calls, falling back to HTTP refetch only for lightweight signal-only events.
+   - Suppressed alert/card blinking on `record_deleted` and `snapshot`, cleared stale blinking IDs/badge timers when records are deleted down to `0`, and added `normalizeDashboardData` in `TopNavbar.jsx` for raw PascalCase WebSocket frames.
+4. **Vite Proxy Upgrade (`vite.config.js`)**:
+   - Enabled `ws: true` on the `/api` dev proxy.
+5. **Automated Tests**:
+   - Expanded `src/__tests__/utils/dashboardApi.liveWs.test.js` with tests covering inline `new_record`, `record_deleted`, `snapshot`, signal-only fallback sync, `sendLiveStoreSubscription`, `all` stores, `noStore` guard, and reconnect replay.
+
+---
+
+## 47. Challenge 43: WebSocket StrictMode Handshake Abort Fix ("closed before the connection is established")
+
+### The Problem
+On the Reports and Analytics pages (especially on initial load/refresh under React `<StrictMode>`), the browser logged:
+`WebSocket connection to 'ws://172.20.204.166:8080/api/liveWs' failed: WebSocket is closed before the connection is established.`
+- **Root Cause**: `src/main.jsx` wraps `<App />` in `<StrictMode>`. When `TopNavbar` (the sole WebSocket subscriber on `/reports` and `/analytics`) mounted, `subscribeToLiveStream()` opened a `WebSocket` (`readyState === CONNECTING`). StrictMode immediately ran the effect cleanup, dropping `liveSubscribers.size` to `0` and calling `socketToClose.close()` synchronously while the handshake was still in flight.
+
+### Technical Solution
+1. **Deferred Teardown Grace Period (`src/utils/dashboardApi.js`)**:
+   - Added `WS_CLOSE_DELAY_MS = 100` and `liveCloseTimer` in `subscribeToLiveStream()`.
+   - When `liveSubscribers.size` hits `0`, teardown is deferred by 100ms. Any immediate resubscribe (StrictMode remount or rapid route transition) cancels `liveCloseTimer` and reuses the existing `WebSocket` without aborting the handshake.
+2. **Safe `CONNECTING`-State Close-on-Open**:
+   - If the grace period expires while `socketToClose.readyState === WebSocket.CONNECTING`, event handlers (`onmessage`, `onerror`, `onclose`) are detached and `onopen` closes the socket cleanly (`1000`) once the handshake completes, eliminating the browser console error even on genuine unmounts.
+3. **Unit Tests (`src/__tests__/utils/dashboardApi.liveWs.test.js`)**:
+   - Added a regression test verifying that StrictMode unmount/remount reuses the single `CONNECTING` socket without calling `close()`, and that a genuine unmount while `CONNECTING` defers `close()` until `onopen`.
+
+---
+
+## 48. Summary & Architectural Takeaways
 
 | Feature / Area | Initial Challenge | Final Solution | Architectural Benefit |
 | :--- | :--- | :--- | :--- |
@@ -1417,6 +1489,9 @@ When a user with no assigned stores (e.g. `mukesh`) logged into the application:
 | **Top Store Default & Selection Display** | Hardcoded `HD44 Uttam Nagar 2` showed by default, ignoring list order & user choices | Defaults to `list[0]` (top store in dropdown) when no choice made; retains and displays user's selected store name faithfully | Zero hardcoded default distortion, accurate server-driven initial store, and persistent user selection |
 | **No Stores Assigned Handling** | Empty API store response fell back to 6 dummy stores | Detected empty array, suppressed dummy fallback, and rendered dedicated "No stores assigned" empty state card & amber trigger badge | Accurate multi-tenant security boundary, zero fake store exposure, clear administrator instructions |
 | **User-Scoped Store Isolation** | Stale store in `localStorage` from previous users resurrected unassigned accounts | Scoped stored stores to `authUsername`, purged on login, and eliminated out-of-scope fallback resurrection | Complete cross-user session hygiene; unassigned accounts permanently stay on "No stores assigned" |
+| **WebSocket Live Stream** | 2.5s HTTP polling on `/api/liveCheck` added latency & idle traffic | Shared singleton `WebSocket` (`ws://172.20.204.166:8080/api/liveWs`) with backoff reconnect & multi-format parser | Instant push updates, single socket across components, clean teardown, and `MockWebSocket` test isolation |
+| **WS INSERT/DELETE & Store Sync** | Refetched HTTP on `new_record`, missed `record_deleted`, no WS store subscribe | Direct inline `Summary`/`Incidents` updates for `new_record`/`record_deleted`/`snapshot`, `sendLiveStoreSubscription` on switch/reconnect, and Vite `ws: true` | Zero-polling real-time insert/delete updates, no delete blink artifacts, and dynamic per-store WebSocket filtering |
+| **WS StrictMode Handshake Fix** | Closing a `CONNECTING` WebSocket on StrictMode unmount logged browser error on `/reports` & `/analytics` | 100ms deferred teardown timer (`liveCloseTimer`) + close-on-open when `CONNECTING` | Single reused socket across StrictMode remounts, zero handshake abort console errors |
 
 
 

@@ -47,6 +47,34 @@ if (typeof window !== 'undefined') {
     window.HTMLElement.prototype.scrollIntoView = vi.fn();
   }
 
+  // Mock WebSocket to prevent real network connections during tests
+  class MockWebSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+
+    constructor(url) {
+      this.url = url;
+      this.readyState = MockWebSocket.CONNECTING;
+      this.onopen = null;
+      this.onmessage = null;
+      this.onerror = null;
+      this.onclose = null;
+    }
+
+    send = vi.fn();
+
+    close = vi.fn(() => {
+      this.readyState = MockWebSocket.CLOSED;
+      if (typeof this.onclose === 'function') {
+        this.onclose({ code: 1000, reason: 'Normal Closure', wasClean: true });
+      }
+    });
+  }
+  global.WebSocket = MockWebSocket;
+  window.WebSocket = MockWebSocket;
+
   // Mock global fetch for relative /api/ endpoints in Node/jsdom
   const originalFetch = global.fetch;
   global.fetch = vi.fn(async (url, options) => {

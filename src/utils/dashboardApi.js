@@ -263,11 +263,27 @@ export function normalizeSingleIncident(inc, index = 0) {
   };
 }
 
+const DEFAULT_LIVE_WS_URL = 'ws://172.20.204.166:8080/api/liveWs';
+const WS_RECONNECT_BASE_DELAY_MS = 2000;
+const WS_RECONNECT_MAX_DELAY_MS = 15000;
+const WS_CLOSE_DELAY_MS = 100;
+
 let liveSubscribers = new Set();
-let livePollInterval = null;
-let lastMaxTagId = 0;
-let isCheckingLive = false;
+let liveSocket = null;
+let liveReconnectTimer = null;
+let liveCloseTimer = null;
+let reconnectAttempts = 0;
+let isIntentionalClose = false;
+let lastMaxTagId = null;
 let currentLiveStatus = 'connecting';
+
+function getLiveWsUrl() {
+  return (
+    import.meta.env?.VITE_WS_URL ||
+    import.meta.env?.VITE_LIVE_WS_URL ||
+    DEFAULT_LIVE_WS_URL
+  );
+}
 
 function broadcastToSubscribers(type, data) {
   liveSubscribers.forEach((sub) => {
@@ -281,52 +297,292 @@ function broadcastToSubscribers(type, data) {
   });
 }
 
-async function pollLiveCheck() {
-  if (liveSubscribers.size === 0 || isCheckingLive) return;
-  isCheckingLive = true;
+export function sendLiveStoreSubscription(store) {
+  if (typeof WebSocket === 'undefined' || !liveSocket || liveSocket.readyState !== WebSocket.OPEN) {
+    return false;
+  }
+  if (!store || store.noStore) return false;
 
-  const checkUrl = import.meta.env.DEV
-    ? '/api/liveCheck'
-    : (import.meta.env?.VITE_LIVE_CHECK_URL || `${API_BASE_URL}/api/liveCheck`);
+  const payload = { action: 'subscribe' };
+  if (typeof store === 'string') {
+    const trimmed = store.trim();
+    if (!trimmed) return false;
+    if (trimmed.toLowerCase() === 'all') {
+      payload.storeCode = 'all';
+    } else {
+      const numId = Number(trimmed);
+      if (!isNaN(numId) && numId > 0) payload.storeId = numId;
+      else payload.storeCode = trimmed;
+    }
+  } else if (typeof store === 'object') {
+    if (String(store.storeCode || '').trim().toLowerCase() === 'all') {
+      payload.storeCode = 'all';
+    } else {
+      const numId = Number(store.storeId ?? store.id);
+      if (!isNaN(numId) && numId > 0) payload.storeId = numId;
+      if (store.storeCode) payload.storeCode = String(store.storeCode).trim();
+    }
+  }
+
+  if (payload.storeId == null && !payload.storeCode) return false;
 
   try {
-    const response = await fetch(`${checkUrl}?lastMaxTagId=${lastMaxTagId}`);
-    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-    const result = await response.json();
+    liveSocket.send(JSON.stringify(payload));
+    return true;
+  } catch (err) {
+    console.warn('Failed to send WebSocket store subscription:', err);
+    return false;
+  }
+}
 
-    if (currentLiveStatus !== 'connected') {
-      currentLiveStatus = 'connected';
-      broadcastToSubscribers('status', 'connected');
+function handleLiveWsMessage(rawData) {
+  let payload = rawData;
+
+  if (typeof rawData === 'string') {
+    const trimmed = rawData.trim();
+    if (!trimmed) return;
+    try {
+      payload = JSON.parse(trimmed);
+    } catch {
+      const lower = trimmed.toLowerCase();
+      if (lower === 'new_record' || lower === 'refresh' || lower === 'update') {
+        const eventData = {
+          event: 'new_record',
+          hasNew: true,
+          changeType: 'insert',
+          timestamp: new Date().toISOString(),
+        };
+        broadcastToSubscribers('message', eventData);
+        broadcastDashboardSync(eventData);
+      } else if (lower === 'record_deleted') {
+        const eventData = {
+          event: 'record_deleted',
+          isDeleted: true,
+          changeType: 'delete',
+          timestamp: new Date().toISOString(),
+        };
+        broadcastToSubscribers('message', eventData);
+        broadcastDashboardSync(eventData);
+      } else if (lower === 'connected') {
+        broadcastToSubscribers('message', { event: 'connected' });
+      }
+      return;
     }
+  }
 
-    if (lastMaxTagId === 0) {
-      lastMaxTagId = result.maxTagId;
-      broadcastToSubscribers('message', { event: 'connected', maxTagId: result.maxTagId });
-    } else if (result.hasNew || result.maxTagId > lastMaxTagId) {
-      lastMaxTagId = result.maxTagId;
+  if (!payload || typeof payload !== 'object') return;
+
+  // Forward array of incidents pushed directly over WebSocket
+  if (Array.isArray(payload)) {
+    broadcastToSubscribers('message', payload);
+    return;
+  }
+
+  const eventType = String(
+    payload.event || payload.Event || payload.type || payload.Type || ''
+  ).toLowerCase();
+
+  // Ignore heartbeat / keepalive frames
+  if (eventType === 'ping' || eventType === 'pong' || eventType === 'heartbeat') {
+    return;
+  }
+
+  const incomingTagId = payload.maxTagId ?? payload.MaxTagId;
+  const hasNewFlag = Boolean(payload.hasNew || payload.HasNew);
+  const isDeletedFlag = Boolean(payload.isDeleted || payload.IsDeleted);
+  const changeType = String(payload.changeType || payload.ChangeType || '').toLowerCase();
+
+  const hasDashboardPayload = Boolean(
+    payload.Summary ||
+    payload.TotalTags != null ||
+    payload.SecurityIncidents ||
+    payload.Incidents
+  );
+
+  if (eventType === 'connected') {
+    if (incomingTagId != null) {
+      lastMaxTagId = incomingTagId;
+    }
+    broadcastToSubscribers('message', {
+      ...payload,
+      event: 'connected',
+      maxTagId: incomingTagId ?? lastMaxTagId,
+    });
+    return;
+  }
+
+  if (eventType === 'record_deleted' || isDeletedFlag || changeType === 'delete') {
+    if (incomingTagId != null) {
+      lastMaxTagId = incomingTagId;
+    }
+    const eventData = {
+      ...payload,
+      event: 'record_deleted',
+      isDeleted: true,
+      changeType: payload.changeType || payload.ChangeType || 'delete',
+      maxTagId: incomingTagId ?? lastMaxTagId,
+      timestamp: payload.timestamp || payload.Timestamp || new Date().toISOString(),
+    };
+    broadcastToSubscribers('message', eventData);
+    if (!hasDashboardPayload) {
+      broadcastDashboardSync(eventData);
+    }
+    return;
+  }
+
+  if (eventType === 'new_record' || hasNewFlag || changeType === 'insert') {
+    if (incomingTagId != null) {
+      lastMaxTagId = incomingTagId;
+    }
+    const eventData = {
+      ...payload,
+      event: 'new_record',
+      hasNew: true,
+      changeType: payload.changeType || payload.ChangeType || 'insert',
+      maxTagId: incomingTagId ?? lastMaxTagId,
+      timestamp: payload.timestamp || payload.Timestamp || new Date().toISOString(),
+    };
+    broadcastToSubscribers('message', eventData);
+    if (!hasDashboardPayload) {
+      broadcastDashboardSync(eventData);
+    }
+    return;
+  }
+
+  if (eventType === 'snapshot') {
+    if (incomingTagId != null) {
+      lastMaxTagId = incomingTagId;
+    }
+    broadcastToSubscribers('message', {
+      ...payload,
+      event: 'snapshot',
+      maxTagId: incomingTagId ?? lastMaxTagId,
+      timestamp: payload.timestamp || payload.Timestamp || new Date().toISOString(),
+    });
+    return;
+  }
+
+  // Handle legacy maxTagId-only payloads pushed over WebSocket
+  const isDashboardOrIncidentPayload = Boolean(
+    hasDashboardPayload ||
+    payload.EPC ||
+    payload.EpcCode ||
+    payload.ArticleDescription ||
+    payload.ArticleNo
+  );
+
+  if (incomingTagId != null && !isDashboardOrIncidentPayload) {
+    if (lastMaxTagId === null) {
+      lastMaxTagId = incomingTagId;
+      broadcastToSubscribers('message', { event: 'connected', maxTagId: incomingTagId });
+    } else if (incomingTagId > lastMaxTagId) {
+      lastMaxTagId = incomingTagId;
       const eventData = {
+        ...payload,
         event: 'new_record',
-        maxTagId: result.maxTagId,
-        timestamp: result.timestamp || new Date().toISOString(),
+        hasNew: true,
+        changeType: 'insert',
+        maxTagId: incomingTagId,
+        timestamp: payload.timestamp || payload.Timestamp || new Date().toISOString(),
       };
       broadcastToSubscribers('message', eventData);
       broadcastDashboardSync(eventData);
     }
-  } catch (err) {
-    if (currentLiveStatus !== 'disconnected') {
-      currentLiveStatus = 'disconnected';
-      broadcastToSubscribers('status', 'disconnected');
-    }
-    broadcastToSubscribers('error', err);
-  } finally {
-    isCheckingLive = false;
+    return;
   }
+
+  // Forward full dashboard updates or single gate-alarm incidents directly
+  broadcastToSubscribers('message', payload);
+}
+
+function scheduleLiveReconnect() {
+  if (isIntentionalClose || liveSubscribers.size === 0 || liveReconnectTimer) return;
+  const delay = Math.min(
+    WS_RECONNECT_BASE_DELAY_MS * Math.pow(2, reconnectAttempts),
+    WS_RECONNECT_MAX_DELAY_MS
+  );
+  reconnectAttempts += 1;
+  liveReconnectTimer = setTimeout(() => {
+    liveReconnectTimer = null;
+    connectLiveWebSocket();
+  }, delay);
+}
+
+function connectLiveWebSocket() {
+  if (liveSubscribers.size === 0) return;
+  if (
+    liveSocket &&
+    (liveSocket.readyState === WebSocket.OPEN ||
+      liveSocket.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
+  if (typeof WebSocket === 'undefined') {
+    currentLiveStatus = 'disconnected';
+    broadcastToSubscribers('status', 'disconnected');
+    broadcastToSubscribers('error', new Error('WebSocket is not supported in this environment'));
+    return;
+  }
+
+  isIntentionalClose = false;
+  if (currentLiveStatus !== 'connecting') {
+    currentLiveStatus = 'connecting';
+    broadcastToSubscribers('status', 'connecting');
+  }
+
+  let ws;
+  try {
+    ws = new WebSocket(getLiveWsUrl());
+  } catch (err) {
+    currentLiveStatus = 'disconnected';
+    broadcastToSubscribers('status', 'disconnected');
+    broadcastToSubscribers('error', err);
+    scheduleLiveReconnect();
+    return;
+  }
+
+  liveSocket = ws;
+
+  ws.onopen = () => {
+    if (ws !== liveSocket) return;
+    reconnectAttempts = 0;
+    currentLiveStatus = 'connected';
+    broadcastToSubscribers('status', 'connected');
+    // Sync active store filter immediately on connect/reconnect
+    const savedStore = getSavedStore();
+    if (savedStore && !savedStore.noStore) {
+      sendLiveStoreSubscription(savedStore);
+    }
+  };
+
+  ws.onmessage = (event) => {
+    if (ws !== liveSocket) return;
+    handleLiveWsMessage(event?.data);
+  };
+
+  ws.onerror = (err) => {
+    if (ws !== liveSocket) return;
+    broadcastToSubscribers('error', err);
+  };
+
+  ws.onclose = () => {
+    if (ws !== liveSocket) return;
+    liveSocket = null;
+    if (!isIntentionalClose) {
+      if (currentLiveStatus !== 'disconnected') {
+        currentLiveStatus = 'disconnected';
+        broadcastToSubscribers('status', 'disconnected');
+      }
+      scheduleLiveReconnect();
+    }
+  };
 }
 
 /**
- * Subscribes to real-time live updates from /api/liveCheck
- * Uses a single shared poll loop for all components to ensure perfect synchronization
- * @param {Function} onMessage Callback invoked with live data or liveCheck event
+ * Subscribes to real-time live updates over WebSocket (/api/liveWs)
+ * Uses a single shared WebSocket connection for all components with automatic reconnection
+ * @param {Function} onMessage Callback invoked with live data or new_record event
  * @param {Function} onError Optional error callback
  * @param {Function} onStatusChange Optional callback receiving 'connecting' | 'connected' | 'disconnected'
  * @returns {Function} Teardown unsubscribe function
@@ -340,20 +596,54 @@ export function subscribeToLiveStream(onMessage, onError, onStatusChange) {
   const sub = { onMessage, onError, onStatusChange };
   liveSubscribers.add(sub);
 
+  // Cancel any pending deferred teardown (e.g. React StrictMode double-mount or route switch)
+  if (liveCloseTimer) {
+    clearTimeout(liveCloseTimer);
+    liveCloseTimer = null;
+  }
+  isIntentionalClose = false;
+
   if (onStatusChange) {
     onStatusChange(currentLiveStatus);
   }
 
-  if (!livePollInterval) {
-    pollLiveCheck();
-    livePollInterval = setInterval(pollLiveCheck, 2500);
-  }
+  connectLiveWebSocket();
 
   return () => {
     liveSubscribers.delete(sub);
-    if (liveSubscribers.size === 0 && livePollInterval) {
-      clearInterval(livePollInterval);
-      livePollInterval = null;
+    if (liveSubscribers.size === 0 && !liveCloseTimer) {
+      liveCloseTimer = setTimeout(() => {
+        liveCloseTimer = null;
+        if (liveSubscribers.size > 0) return;
+
+        isIntentionalClose = true;
+        if (liveReconnectTimer) {
+          clearTimeout(liveReconnectTimer);
+          liveReconnectTimer = null;
+        }
+        if (liveSocket) {
+          const socketToClose = liveSocket;
+          liveSocket = null;
+          // Avoid aborting handshake mid-flight (prevents browser "closed before connection established" error)
+          if (socketToClose.readyState === WebSocket.CONNECTING) {
+            socketToClose.onmessage = null;
+            socketToClose.onerror = null;
+            socketToClose.onclose = null;
+            socketToClose.onopen = () => {
+              try {
+                socketToClose.close(1000, 'No active subscribers');
+              } catch { }
+            };
+          } else if (socketToClose.readyState === WebSocket.OPEN) {
+            try {
+              socketToClose.close(1000, 'No active subscribers');
+            } catch { }
+          }
+        }
+        reconnectAttempts = 0;
+        lastMaxTagId = null;
+        currentLiveStatus = 'connecting';
+      }, WS_CLOSE_DELAY_MS);
     }
   };
 }
@@ -538,7 +828,7 @@ export async function fetchIncidentReportSummary(payload = {}) {
     }
 
     // Call /api/incidentReportSummary (or fallback to /api/incidentReport if 404)
-    let summaryRes = await fetch(`${API_BASE_URL}/api/incidentReportSummary`, {
+    let summaryRes = await fetch(`${API_BASE_URL}/api/incidentReport`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -993,6 +1283,9 @@ export function saveSelectedStore(store) {
     sessionStorage.setItem('vmm_selected_store', JSON.stringify(storeToSave));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('vmm-store-changed', { detail: storeToSave }));
+    }
+    if (!storeToSave.noStore) {
+      sendLiveStoreSubscription(storeToSave);
     }
   } catch (_) { }
 }

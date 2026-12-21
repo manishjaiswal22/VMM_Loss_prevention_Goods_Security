@@ -15,6 +15,7 @@ import {
 import {
   fetchDashboardRecord,
   subscribeToLiveStream,
+  normalizeDashboardData,
   normalizeSingleIncident,
   onDashboardSync,
   isTodayIncident,
@@ -84,17 +85,37 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
   const handleIncomingDashboardData = useCallback((data, forceBlink = false) => {
     if (!data) return;
 
-    // Handle new_record event from liveCheck
-    if (data.event === 'new_record' || data.hasNew) {
-      loadLossAlerts(selectedStoreRef.current, true);
+    const eventType = String(data.event || '').toLowerCase();
+    const changeType = String(data.changeType || data.ChangeType || '').toLowerCase();
+    const isDeleteEvent = eventType === 'record_deleted' || Boolean(data.isDeleted || data.IsDeleted) || changeType === 'delete';
+    const isInsertEvent = eventType === 'new_record' || Boolean(data.hasNew || data.HasNew) || changeType === 'insert';
+    const isSnapshotEvent = eventType === 'snapshot';
+    const hasRawDashboardPayload = Boolean(
+      data.Summary ||
+      data.TotalTags != null ||
+      data.SecurityIncidents ||
+      data.Incidents
+    );
+    const hasNormalizedDashboardPayload = Boolean(
+      data.totalTags != null ||
+      data.theftAlerts != null ||
+      Array.isArray(data.incidents)
+    );
+
+    // Lightweight signal without inline Summary/Incidents -> fall back to refetching
+    if ((isInsertEvent || isDeleteEvent) && !hasRawDashboardPayload && !hasNormalizedDashboardPayload) {
+      loadLossAlerts(selectedStoreRef.current, isInsertEvent);
       return;
     }
 
-    // Case 1: Full dashboard update (has Summary, totalTags, theftAlerts, or incidents)
-    if (data.Summary || data.totalTags != null || data.theftAlerts != null || Array.isArray(data.incidents)) {
+    // Case 1: Full dashboard update (raw WS push or normalized API snapshot)
+    if (hasRawDashboardPayload || hasNormalizedDashboardPayload) {
+      const normalized = hasRawDashboardPayload ? normalizeDashboardData(data) : data;
+      if (!normalized) return;
+
       const storeCodeFallback = selectedStoreRef.current?.storeCode || '';
       const storeNameFallback = selectedStoreRef.current?.cleanName || selectedStoreRef.current?.storeName || '';
-      const rawList = Array.isArray(data.incidents) ? data.incidents : [];
+      const rawList = Array.isArray(normalized.incidents) ? normalized.incidents : [];
       const incidentList = rawList.map((inc) => ({
         ...inc,
         storeCode: inc.storeCode || storeCodeFallback,
@@ -107,17 +128,18 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
       const prevIds = new Set(prevAlertIdsRef.current);
       const newlyAdded = finalAlerts.filter((item) => !prevIds.has(item.id || item.epc));
 
-      const count = (data.theftAlerts != null || data.loss != null)
-        ? Number(String(data.loss ?? data.theftAlerts).replace(/[^\d]/g, ''))
+      const count = (normalized.theftAlerts != null || normalized.loss != null)
+        ? Number(String(normalized.loss ?? normalized.theftAlerts).replace(/[^\d]/g, ''))
         : finalAlerts.length;
 
-      const shouldBlink = forceBlink || (
+      const shouldBlink = !isDeleteEvent && !isSnapshotEvent && (forceBlink || (
         !isInitialMountRef.current && (
+          isInsertEvent ||
           newlyAdded.length > 0 ||
           count > prevCountRef.current ||
           finalAlerts.length > prevAlertIdsRef.current.length
         )
-      );
+      ));
 
       if (shouldBlink && finalAlerts.length > 0) {
         const latestItem = newlyAdded.length > 0 ? newlyAdded[0] : finalAlerts[0];
@@ -129,6 +151,14 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
         triggerNotificationBlink(latestItem.id);
       } else if (shouldBlink && count > 0) {
         triggerNotificationBlink();
+      } else if (isDeleteEvent && finalAlerts.length === 0) {
+        if (badgeTimerRef.current) {
+          clearTimeout(badgeTimerRef.current);
+          badgeTimerRef.current = null;
+        }
+        setHasNewAlert(false);
+        setIsBlinkingBadge(false);
+        setBlinkingAlertId(null);
       }
 
       isInitialMountRef.current = false;
@@ -194,7 +224,7 @@ export default function TopNavbar({ onToggleSidebar, user, onLogout }) {
       handleIncomingDashboardData(syncedData);
     });
 
-    // 4. Direct SSE / live check subscription
+    // 4. Direct WebSocket live stream subscription
     const unsubscribeStream = subscribeToLiveStream(
       (liveData) => {
         handleIncomingDashboardData(liveData);
